@@ -627,8 +627,8 @@ def _connect_mysql_via_duckdb(
     macOS/Linux wheels, needing system MySQL client libraries to build). Routing
     through DuckDB keeps the install pure-pip: DuckDB ATTACHes the MySQL database
     read-only and each contract model is a view in the default catalog, so the
-    rest of the engine works unchanged. DuckDB pushes the filters and aggregates
-    it can, so the table is not copied first.
+    rest of the engine works unchanged. DuckDB sends MySQL only the columns and
+    filters a check needs, so the table is not copied first.
     """
     import duckdb
 
@@ -646,8 +646,10 @@ def _connect_mysql_via_duckdb(
 
     con = duckdb.connect()
     _load_extension(con, "mysql", "mysql")
-    # The extension leaves this off, so a MAX would still read every value.
-    con.execute("SET mysql_aggregate_pushdown_enabled = true")
+    # Aggregate pushdown fails on a view over the attached table in the 1.5 line
+    # (INTERNAL Error: Failed to bind column reference "count_star()"), and the
+    # extension turns it on by default. Columns and filters are still pushed.
+    con.execute("SET mysql_aggregate_pushdown_enabled = false")
 
     run.log_info(f"Attaching MySQL {host}:{port} via the duckdb mysql extension")
     _attach_mysql(con, host, port, user, password, database, config.get_connect_timeout())
@@ -670,8 +672,8 @@ def _connect_mysql_via_duckdb(
 def _expose_attached_table(con, catalog: str, database: str | None, model: str):
     """Point a local view named ``model`` at an attached MySQL table.
 
-    A check runs against the view, and DuckDB sends the filters and aggregates
-    it can to MySQL instead of copying the table first.
+    A check runs against the view, and DuckDB asks MySQL only for the columns
+    and filters it needs instead of copying the table first.
     """
     # both come from the contract
     safe_model = model.replace('"', '""')
