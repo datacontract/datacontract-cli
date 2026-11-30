@@ -728,6 +728,16 @@ def test_relationships_xml_json_equivalent(odcs_schema):
     assert all("relationships" not in prop for prop in schemas["Countries"]["properties"])
 
 
+def test_relationship_to_unselected_resource_is_omitted(caplog):
+    contract = DataContract.import_from_source(
+        "odata", source=SERVICE_ROOT, odata_metadata_file=FIXTURES / "relationships.xml", odata_resource=["Cities"]
+    )
+    actual = yaml.safe_load(contract.to_yaml())["schema"][0]
+    assert "relationships" not in actual
+    assert all("relationships" not in prop for prop in actual["properties"])
+    assert "Omitting OData relationship Cities.Country" in caplog.text
+
+
 def test_single_field_relationship_json(metadata_response, odcs_schema):
     response, _ = metadata_response
     document = json.loads((FIXTURES / "relationships.json").read_text())
