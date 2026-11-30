@@ -131,8 +131,8 @@ dataframe = [
 # `ibis.pyspark.connect(session=spark)` still works against that session.
 databricks = [
   "ibis-framework[databricks]>=10.0.0,<13.0.0",
-  "databricks-sql-connector>=3.7.0,<4.10.0",
-  "databricks-sdk<0.170.0",
+  "databricks-sql-connector>=3.7.0,<4.11.0",
+  "databricks-sdk<0.172.0",
   # ibis's pyspark backend imports packaging, which ibis declares only in its
   # `pyspark` extra — the one deliberately left out above.
   "packaging>=21.3,<27.0",

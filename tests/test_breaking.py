@@ -1,9 +1,11 @@
 import io
+import json
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from open_data_contract_standard.model import OpenDataContractStandard
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -666,6 +668,25 @@ def test_change_direction(v1, v2, directions):
     assert _directions(v1, v2) == directions
 
 
+@pytest.mark.parametrize(
+    "old,new,direction",
+    [
+        (dict(mustBeLessThan=100), dict(mustBeLessThan=200), Direction.LOOSENS),
+        (dict(mustBeLessThan=100), dict(mustBeLessThan=50), Direction.TIGHTENS),
+        (dict(), dict(mustBeLessThan=50), Direction.TIGHTENS),
+        (dict(mustBeLessThan=100), dict(mustBeLessThan=100, mustBe="abc"), Direction.UNDETERMINED),
+    ],
+)
+def test_every_threshold_of_a_rule_counts(old, new, direction):
+    v1, v2 = (
+        DataContract(
+            data_contract=OpenDataContractStandard.model_validate(_contract(_quality(mustBeGreaterThan=0, **t)))
+        )
+        for t in (old, new)
+    )
+    assert [entry.direction for entry in v1.breaking(v2).entries] == [direction]
+
+
 def test_replaced_threshold_is_graded_once():
     result = DataContract(data_contract_str=yaml.safe_dump(_contract(_quality(mustBe=0)))).breaking(
         DataContract(data_contract_str=yaml.safe_dump(_contract(_quality(mustBeLessThan=10))))
@@ -726,6 +747,20 @@ def test_cli_missing_file_exits_nonzero():
 def test_cli_exits_nonzero_for_mixed_changes():
     result = runner.invoke(app, ["breaking", V1, V2])
     assert result.exit_code == 1
+
+
+def test_cli_json_output_matches_breaking_result():
+    expected = DataContract(data_contract_file=V1).breaking(DataContract(data_contract_file=V2)).model_dump(mode="json")
+    result = runner.invoke(app, ["breaking", V1, V2, "--output-format", "json"])
+    assert result.exit_code == 1
+    assert json.loads(result.output) == expected
+
+
+def test_cli_yaml_output_matches_breaking_result():
+    expected = DataContract(data_contract_file=V1).breaking(DataContract(data_contract_file=V2)).model_dump(mode="json")
+    result = runner.invoke(app, ["breaking", V1, V2, "--output-format", "yaml"])
+    assert result.exit_code == 1
+    assert yaml.safe_load(result.output) == expected
 
 
 def test_contract_strings_are_not_parsed_as_markup(capsys):
