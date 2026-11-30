@@ -41,6 +41,10 @@ examples_option = Annotated[
     bool,
     typer.Option("--examples/--no-examples", help="Include example values in the data contract."),
 ]
+data_examples_option = Annotated[
+    bool,
+    typer.Option("--examples/--no-examples", help="Include example values from the file in the data contract."),
+]
 
 
 def _write_result(result, output: Optional[Path]):
@@ -349,7 +353,7 @@ def import_xsd(
 )
 def import_json(
     source: Annotated[Optional[str], typer.Option(help="Path to the JSON data file.")] = None,
-    examples: examples_option = True,
+    examples: data_examples_option = True,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -411,7 +415,7 @@ def import_parquet(
 )
 def import_csv(
     source: Annotated[Optional[str], typer.Option(help="Path to the CSV file.")] = None,
-    examples: examples_option = True,
+    examples: data_examples_option = True,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
