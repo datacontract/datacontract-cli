@@ -46,12 +46,9 @@ def _from_swagger_2(spec: dict) -> dict:
     """The Swagger 2.0 document in the OpenAPI 3.0 shape the importer reads. Its local $refs, such as
     #/definitions/Order or #/parameters/OrderId, stay as they are, as they point into the same document."""
     host, base_path = spec.get("host"), spec.get("basePath") or ""
-    # without a host, the API is served by the host of the document, like a relative OpenAPI 3 server URL
-    spec["servers"] = (
-        [{"url": f"{scheme}://{host}{base_path}"} for scheme in spec.get("schemes") or ["https"]]
-        if host
-        else [{"url": base_path or "/"}]
-    )
+    # https first, as datacontract test uses the first server; without a host there is no server to test
+    schemes = sorted(spec.get("schemes") or ["https"], key=lambda scheme: scheme != "https")
+    spec["servers"] = [{"url": f"{scheme}://{host}{base_path}"} for scheme in schemes] if host else []
     lookup = SchemaResolver(spec).lookup
     parameters = list((spec.get("parameters") or {}).values())
     for _, path_item, _, operation in operations(spec):
@@ -73,11 +70,19 @@ def _from_swagger_2(spec: dict) -> dict:
             for p in (operation.get("parameters") or []) + (path_item.get("parameters") or [])
         ]
         body = next((p for p in declared if isinstance(p, dict) and p.get("in") == "body"), None)
-        if body is not None and "requestBody" not in operation:
+        form = [p for p in declared if isinstance(p, dict) and p.get("in") == "formData"]
+        if body is not None:
             media_types = operation.get("consumes") or spec.get("consumes") or ["application/json"]
             operation["requestBody"] = {
                 "required": bool(body.get("required")),
                 "content": {media_type: {"schema": body.get("schema") or {}} for media_type in media_types},
+            }
+        elif form:
+            # a form is the request body too, so a required one without a JSON example is warned about
+            media_types = operation.get("consumes") or spec.get("consumes") or ["application/x-www-form-urlencoded"]
+            operation["requestBody"] = {
+                "required": any(p.get("required") for p in form),
+                "content": {media_type: {"schema": {"type": "object"}} for media_type in media_types},
             }
         parameters += declared
     # the other parameters declare their type and default next to their name, OpenAPI 3 in a schema
@@ -324,6 +329,8 @@ def _servers(spec: dict, endpoint: str, custom_properties: list) -> list:
             odcs_server.description = server["description"]
         odcs_server.customProperties = custom_properties or None
         servers.append(odcs_server)
-    if not servers:
+    if not servers and "swagger" in spec and not spec.get("host"):
+        logger.warning("The Swagger 2.0 document has no host, so the contract has no server to test; add a host.")
+    elif not servers:
         logger.warning("The OpenAPI document has no absolute server URL, so the contract has no server to test.")
     return servers

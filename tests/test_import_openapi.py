@@ -240,11 +240,12 @@ def test_swagger_2_imports_like_the_same_api_in_openapi_3(operation):
 def test_swagger_2_servers_from_host_base_path_and_schemes(tmp_path: Path):
     paths = {"/orders": swagger_get({"type": "object", "properties": {"id": {"type": "integer"}}})}
     source = write_swagger(
-        tmp_path, {"host": "api.example.com", "basePath": "/v1", "schemes": ["https", "http"], "paths": paths}
+        tmp_path, {"host": "api.example.com", "basePath": "/v1", "schemes": ["http", "https"], "paths": paths}
     )
 
     result = import_openapi(source)
 
+    # https first, as datacontract test uses the first server
     assert [s.location for s in result.servers] == [
         "https://api.example.com/v1/orders",
         "http://api.example.com/v1/orders",
@@ -266,7 +267,8 @@ def test_swagger_2_without_host_has_no_server_to_test(tmp_path: Path, caplog):
         result = import_openapi(source)
 
     assert result.servers is None
-    assert "Skipped the server '/v1'" in caplog.text
+    assert "The Swagger 2.0 document has no host" in caplog.text
+    assert "Skipped the server" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -335,6 +337,20 @@ def test_swagger_2_required_body_parameter_without_example_warns(tmp_path: Path,
     with caplog.at_level(logging.WARNING):
         import_openapi(source, "POST /search")
 
+    assert "The request body of POST /search has no JSON example" in caplog.text
+
+
+def test_swagger_2_required_form_parameters_without_example_warn(tmp_path: Path, caplog):
+    """A form cannot be imported as a JSON body; the user must hear that the contract has none."""
+    responses = {"200": {"description": "OK", "schema": {"type": "object", "properties": {"id": {"type": "integer"}}}}}
+    form = [{"name": "status", "in": "formData", "required": True, "type": "string"}]
+    paths = {"/search": {"post": {"consumes": ["multipart/form-data"], "parameters": form, "responses": responses}}}
+    source = write_swagger(tmp_path, {"host": "api.example.com", "paths": paths})
+
+    with caplog.at_level(logging.WARNING):
+        result = import_openapi(source, "POST /search")
+
+    assert [p.property for p in result.servers[0].customProperties] == ["method"]
     assert "The request body of POST /search has no JSON example" in caplog.text
 
 
