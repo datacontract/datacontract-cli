@@ -39,9 +39,7 @@ def breaking(
     inline_references: inline_references_option = True,
     output_format: Annotated[
         BreakingOutputFormat,
-        typer.Option(
-            help="Output format. Accepted values: text, json, yaml. Use json or yaml to process breaking changes with other tools."
-        ),
+        typer.Option(help="Output format. Use json or yaml to process breaking changes with other tools."),
     ] = BreakingOutputFormat.text,
     debug: debug_option = None,
 ):
