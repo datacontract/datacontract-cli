@@ -84,6 +84,17 @@ const config: Config = {
     locales: ['en'],
   },
 
+  // Skip the 1280x1200 crawler (CN/SG, one page view, invented utm tags) before Umami sends anything.
+  // Umami reads window.umamiConfig when its (deferred) script starts, so this inline script must exist first.
+  headTags: [
+    {
+      tagName: 'script',
+      attributes: {},
+      innerHTML:
+        'window.umamiConfig=Object.assign(window.umamiConfig||{},{beforeSend:function(t,p){return p&&p.screen==="1280x1200"?false:p}});',
+    },
+  ],
+
   // Injected into the <head> of every page.
   scripts: [
     {
