@@ -3795,6 +3795,51 @@ def test_versioned_override_carries_the_column_tags_and_meta(tmp_path: Path):
     assert _override(entry, 1, "amount")["config"] == _col(entry, "amount")["config"]
 
 
+def test_versioned_sync_keeps_tags_and_meta_written_on_a_version_entry(tmp_path: Path):
+    """Tags and meta the user put on a version's column entry survive syncing another version, also on a
+    column no contract declares."""
+    project = _typed_versioned_project(tmp_path)
+    _sync_versioned(project, "customers-v1.odcs.yaml", "1")
+    _sync_versioned(project, "customers-v2.odcs.yaml", "2")
+    schema = project / "models" / "customers.yml"
+    doc = yaml.safe_load(schema.read_text())
+    config = _override(doc["models"][0], 1, "amount")["config"]
+    config["tags"] = ["deprecated"]
+    config["meta"]["owner"] = "finance"
+    legacy = {"name": "legacy", "config": {"tags": ["old"], "meta": {"owner": "finance"}}}
+    _bullet(doc["models"][0], 1)["columns"].append(legacy)
+    schema.write_text(yaml.safe_dump(doc, sort_keys=False))
+
+    _sync_versioned(project, "customers-v2.odcs.yaml", "2")
+
+    entry = _versioned_entry(project)
+    assert _override(entry, 1, "amount")["config"]["tags"] == ["deprecated"]
+    assert _override(entry, 1, "amount")["config"]["meta"]["owner"] == "finance"
+    assert _override(entry, 1, "legacy") == legacy
+
+
+def test_versioned_sync_drops_an_override_whose_type_and_tags_catch_up_in_one_sync(tmp_path: Path):
+    """v1 changing `amount` to v2's type while gaining a tag leaves no override behind, not one without its
+    `data_type`, which a contract-enforced build rejects."""
+    project = _typed_versioned_project(tmp_path)
+
+    def tagged(version: str, amount_type: str, tags: str) -> str:
+        return _typed_versioned_contract(version, amount_type).replace(
+            "        description: the amount column", f"        tags: {tags}\n        description: the amount column"
+        )
+
+    (project / "customers-v1.odcs.yaml").write_text(tagged("1.0.0", "integer", "[pii]"))
+    (project / "customers-v2.odcs.yaml").write_text(tagged("2.0.0", "bigint", "[pii]"))
+    _sync_versioned(project, "customers-v1.odcs.yaml", "1")
+    _sync_versioned(project, "customers-v2.odcs.yaml", "2")
+    (project / "customers-v1.odcs.yaml").write_text(tagged("1.0.0", "bigint", "[pii, eu]"))
+    _sync_versioned(project, "customers-v1.odcs.yaml", "1")
+
+    entry = _versioned_entry(project)
+    assert _col(entry, "amount")["config"]["tags"] == ["pii", "eu"]
+    assert "columns" not in _bullet(entry, 1)
+
+
 def test_versioned_model_description_added_to_an_older_version_stays_on_it(tmp_path: Path):
     """A model without a description: a description that only v1 gains goes on v1's bullet, not the top
     level, which the latest version (v2) shows."""

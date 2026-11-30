@@ -2321,6 +2321,11 @@ def _merge_versioned_model_entry(
     contract_version = odcs.version or "no_version"
 
     top_description = entry.get("description")
+    tags_and_meta_before = {
+        str(c["name"]).lower(): _column_tags_and_meta(c)
+        for c in entry.get("columns") or []
+        if isinstance(c, dict) and c.get("name")
+    }
     if model_dict.get("description") and "description" not in entry:
         entry["description"] = model_dict["description"]
     _set_meta_keys(entry, data_contract=odcs.id, owner=(odcs.team.name if odcs.team else None))
@@ -2408,25 +2413,39 @@ def _merge_versioned_model_entry(
                 override = _bullet_column_override(b, desired_col["name"]) if isinstance(b, dict) else None
                 if override is not None:
                     override["quote"] = True
-    # Overrides carry the top-level column's tags and meta, which dbt doesn't pass on to them.
+    # Overrides carry the top-level column's tags and meta, which dbt doesn't pass on to them, next to the user's own.
     for top_col in entry.get("columns") or []:
-        if not isinstance(top_col, dict) or not top_col.get("name"):
+        if not isinstance(top_col, dict) or str(top_col.get("name", "")).lower() not in this_cols_lower:
             continue
+        old = tags_and_meta_before.get(str(top_col["name"]).lower(), {})
+        new = _column_tags_and_meta(top_col)
         for b in versions:
             override = _bullet_column_override(b, top_col["name"]) if isinstance(b, dict) else None
             if override is None:
                 continue
-            tags_and_meta = _column_tags_and_meta(top_col)
             config = override.get("config")
             config = config if isinstance(config, dict) else CommentedMap()
+            own_tags = config.get("tags") if isinstance(config.get("tags"), list) else []
+            tags = [t for t in own_tags if t in new.get("tags", []) or t not in old.get("tags", [])]
+            tags += [t for t in new.get("tags", []) if t not in tags]
+            if tags != own_tags:
+                config["tags"] = copy.deepcopy(new["tags"]) if tags == new.get("tags") else tags
+            meta = config.get("meta") if isinstance(config.get("meta"), dict) else CommentedMap()
+            old_meta, new_meta = old.get("meta", {}), new.get("meta", {})
+            for key in [k for k in meta if k not in new_meta and k in old_meta and meta[k] == old_meta[k]]:
+                del meta[key]
+            for key, value in new_meta.items():
+                if key not in meta or meta[key] == old_meta.get(key):
+                    meta[key] = copy.deepcopy(value)
+            config["meta"] = meta
             for key in ("tags", "meta"):
-                if key not in tags_and_meta:
+                if not config.get(key):
                     config.pop(key, None)
-            config.update(tags_and_meta)
             if config:
                 override["config"] = config
             else:
                 override.pop("config", None)
+            _collapse_bare_override(b, override, top_col)  # the type and description passes saw stale tags
 
     if prune:
         _prune_versioned_entry(entry, model_dict, contract_version, apply=True)
