@@ -332,7 +332,7 @@ all = [
 # for development, we pin all libraries to an exact version
 dev = [
   "datacontract-cli[all]",
-  "httpx==0.28.1",
+  "httpx==0.29.0",
   "kafka-python",
   "minio==7.2.20",  # Pin to 7.2.17 - 7.2.18+ has keyword-only params incompatible with testcontainers
   "moto==5.2.5",
