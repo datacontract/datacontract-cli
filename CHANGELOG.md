@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract test` and `datacontract import sqlserver` sign in to SQL Server with an Entra ID access token read from a file (`DATACONTRACT_SQLSERVER_AUTHENTICATION=token`, `DATACONTRACT_SQLSERVER_TOKEN_FILE_PATH`) (#1830 @SreeramaYeshwanthGowd)
 - `datacontract import openapi` imports Swagger 2.0 documents (#1844 @SreeramaYeshwanthGowd)
 - `datacontract import odata` imports singletons (selected with `--resource`), foreign-key relationships, and complex, collection and enum fields (#1842 @jahlen)
+- `datacontract import` commands that produce `examples` accept `--no-examples` to leave them out (#1843)
 
 ### Changed
 - `datacontract lint` and `test` reject the schema `logicalType: blob`, which ODCS does not allow (#1859)
