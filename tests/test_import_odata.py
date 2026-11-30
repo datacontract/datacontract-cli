@@ -788,6 +788,21 @@ def test_redirected_service_document_base(service_response, url, root):
     assert [call.args[0] for call in get.call_args_list] == [SERVICE_ROOT + "$metadata", SERVICE_ROOT]
 
 
+def test_inherited_resources_in_service_document_are_skipped(service_response, caplog):
+    _, get = service_response
+    metadata = get.side_effect(SERVICE_ROOT + "$metadata")
+    document = json.loads(metadata.content)
+    document["Catalog.Model"]["Order"]["$BaseType"] = "Catalog.Product"
+    metadata.content = json.dumps(document).encode()
+    contract = DataContract.import_from_source("odata", source=SERVICE_ROOT)
+    assert [s.name for s in contract.schema_] == ["Products", "FeaturedProduct"]
+    assert "Skipping OData entitySet 'Orders'" in caplog.text
+    document["Catalog.Model"]["Product"]["$BaseType"] = "Catalog.Order"
+    metadata.content = json.dumps(document).encode()
+    with pytest.raises(DataContractException, match="every resource in the service document uses unsupported"):
+        DataContract.import_from_source("odata", source=SERVICE_ROOT)
+
+
 def test_missing_service_file_does_not_fall_back_to_network(metadata_response, tmp_path):
     _, get = metadata_response
     with pytest.raises(DataContractException, match="Failed to read OData service document file"):

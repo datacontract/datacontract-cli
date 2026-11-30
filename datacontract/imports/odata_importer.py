@@ -106,7 +106,9 @@ class ODataImporter(Importer):
         schemas = []
         seen = set()
         for name, kind, entity_url in selections:
-            schema = _odata_4_schema(document, name, kind)
+            schema = _odata_4_schema(document, name, kind, skip_inherited=not explicit_selection)
+            if schema is None:
+                continue
             if schema.name in seen:
                 if explicit_selection:
                     continue
@@ -118,6 +120,10 @@ class ODataImporter(Importer):
                 ),
             ]
             schemas.append(schema)
+        if not schemas:
+            raise _schema_error(
+                "No resources imported: every resource in the service document uses unsupported inheritance (BaseType)."
+            )
 
         # Resolve navigation bindings only after all selected schemas have been mapped. A type alone
         # cannot identify a target: several entity sets (or singletons) may expose the same type.
@@ -528,7 +534,9 @@ def _read_json(content: bytes) -> dict:
     return document
 
 
-def _odata_4_schema(document: dict, requested_name: str, kind: str | None = None) -> SchemaObject:
+def _odata_4_schema(
+    document: dict, requested_name: str, kind: str | None = None, *, skip_inherited: bool = False
+) -> SchemaObject | None:
     resources = document["resources"]
     matches = [resource for resource in resources if resource["name"] == requested_name]
     if not matches:
@@ -556,6 +564,14 @@ def _odata_4_schema(document: dict, requested_name: str, kind: str | None = None
         )
     entity_type = types[0]
     if entity_type["base_type"] is not None:
+        if skip_inherited:
+            logger.warning(
+                "Skipping OData %s %r: its EntityType %r uses unsupported inheritance (BaseType).",
+                kind,
+                name,
+                type_name,
+            )
+            return None
         raise _schema_error(f"EntityType {type_name!r} uses unsupported inheritance (BaseType).")
     key_names, fields = entity_type["keys"], entity_type["fields"]
     field_names = [field["name"] for field in fields]
