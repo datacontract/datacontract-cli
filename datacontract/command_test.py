@@ -155,9 +155,8 @@ def test(
     tag: Annotated[
         str,
         typer.Option(
-            help="Comma-separated list of tags to run. Runs the quality rules declaring a matching "
-            "tag in their `tags`, and the schema and quality checks of a schema or property "
-            "declaring one; service level checks are not selected. Omit to run everything."
+            help="Comma-separated list of tags to run. Runs the quality rules, schemas, and properties with one of "
+            "these tags, but no service level checks. Omit to run everything."
         ),
     ] = None,
     filter: Annotated[
