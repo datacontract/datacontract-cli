@@ -8,10 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `datacontract breaking --output-format json|yaml`: print compatibility results as JSON or YAML to process them with other tools
 - `datacontract test` and `datacontract import sqlserver` sign in to SQL Server with an Entra ID access token read from a file (`DATACONTRACT_SQLSERVER_AUTHENTICATION=token`, `DATACONTRACT_SQLSERVER_TOKEN_FILE_PATH`) (#1830 @SreeramaYeshwanthGowd)
+- `datacontract import openapi` imports Swagger 2.0 documents (#1844 @SreeramaYeshwanthGowd)
+- `datacontract import odata` imports singletons (selected with `--resource`), foreign-key relationships, and complex, collection and enum fields (#1842 @jahlen)
+- `datacontract import` commands that produce `examples` accept `--no-examples` to leave them out (#1843)
 
 ### Changed
 - `datacontract lint` and `test` reject the schema `logicalType: blob`, which ODCS does not allow (#1859)
+- `datacontract import odata` writes `entitySet` or `singleton` as the schema `physicalType` instead of the custom properties `odataMetadataUrl` and `odataEntitySet` (#1842 @jahlen)
 
 ### Fixed
 - `datacontract test` checks the constraints and quality rules of nested properties (struct fields and array items) on Dremio servers
@@ -20,7 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The CLI no longer fails with `UnicodeEncodeError` when its output is piped on Windows
 - `datacontract import postgres` and `import sql` no longer map bit strings of more than one bit (`bit(8)`, `bit varying`) to `boolean`
 - `datacontract lint` accepts the ids and references the current ODCS v3.1.0 schema allows, such as ids with `:` and shorthand references with `-` (#1859)
+- `datacontract test` no longer treats BigQuery `DATETIME` and `TIMESTAMP` columns as the same physical type
 - `datacontract lint` accepts quality rules that combine several operators, such as `mustBeGreaterThan` with `mustBeLessThan`, and `test`, `breaking`, `dbt sync` and `export sodacl` apply every one of them; `export excel` warns about the ones it cannot hold (#1859)
+- `datacontract dbt sync` keeps each version's own table and column descriptions on a versioned model (#1840)
+- `datacontract dbt sync` no longer adds a column back to a version that excludes it when another version changes the column's type
 - `datacontract test` on MySQL reads only the columns a check needs and sends its filters to MySQL instead of copying the whole table into DuckDB (#1602)
 
 ## [1.2.11] - 2026-11-17

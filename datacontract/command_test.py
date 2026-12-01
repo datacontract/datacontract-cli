@@ -126,7 +126,7 @@ def test(
     ] = None,
     output_format: Annotated[
         OutputFormat,
-        typer.Option(help="The target format for the test results. Accepted values: json, junit, oors (experimental)."),
+        typer.Option(help="The target format for the test results (oors is experimental)."),
     ] = None,
     checks: Annotated[
         str,

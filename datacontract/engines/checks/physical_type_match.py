@@ -218,7 +218,8 @@ def _base_compatible(exp_dt: exp.DataType, act_dt: exp.DataType, dialect) -> boo
     both_numeric = {exp_dt.this, act_dt.this} <= exp.DataType.NUMERIC_TYPES
     return (
         exp_dt.this == act_dt.this
-        or {exp_dt.this, act_dt.this} <= _TIMESTAMP_FAMILY
+        # BigQuery DATETIME (parsed as TIMESTAMP) is a civil date and time, TIMESTAMP (parsed as TIMESTAMPTZ) an instant
+        or ({exp_dt.this, act_dt.this} <= _TIMESTAMP_FAMILY and _dialect_name(dialect) != "bigquery")
         or (both_numeric and _base_sql(exp_dt, dialect) == _base_sql(act_dt, dialect))
         or (_is_snowflake(dialect) and any({exp_dt.this, act_dt.this} <= family for family in _SNOWFLAKE_FAMILIES))
         or (_dialect_name(dialect) in _TRINO_DIALECTS and {exp_dt.this, act_dt.this} <= _TRINO_TEXT_FAMILY)
