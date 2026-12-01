@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `datacontract test` checks the constraints and quality rules of nested properties (struct fields and array items) on Dremio servers
+- `datacontract test` reads Trino tables again on a new installation, which failed with `Column 'current_schema' cannot be resolved` since sqlglot 30.36.0
 - `datacontract test` compares the length of a Snowflake `BINARY`, the precision of a `DECFLOAT` and the element type and dimension of a `VECTOR` column with the `physicalType`, instead of failing a `physicalType` that states them
 - `datacontract test` finds tables in Postgres schemas with upper case letters, such as `"Reporting"`
 - `datacontract test` checks the other columns of a Postgres table with a column of a type ibis cannot read, such as `regclass`
