@@ -153,6 +153,7 @@ Every option, by its environment variable name and the matching `Config` field. 
 
 | Environment variable | `Config` field | Type | Notes |
 |---|---|---|---|
+| `DATACONTRACT_ATHENA_REF` | `athena_ref` | string |  |
 | `DATACONTRACT_ATHENA_CATALOG` | `athena_catalog` | string | Overrides `catalog` from the contract's `servers` block |
 | `DATACONTRACT_ATHENA_SCHEMA` | `athena_schema` | string | Overrides `schema` from the contract's `servers` block |
 | `DATACONTRACT_ATHENA_STAGING_DIR` | `athena_staging_dir` | string | Overrides `stagingDir` from the contract's `servers` block |
