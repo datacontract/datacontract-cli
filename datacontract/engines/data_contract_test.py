@@ -163,10 +163,7 @@ def execute_data_contract_test(
         specs = [s for s in specs if s.dimension in dimensions]
         if not specs:
             run.log_warn(f"No checks found for dimensions: {', '.join(sorted(dimensions))}")
-    # Only quality rules carry an id, so --quality-id excludes the built-in schema
-    # and service level checks entirely. --tag also selects the schema and quality
-    # checks of a tagged schema or property, but no service level check: those are
-    # declared outside the schema.
+    # Service level checks carry neither a quality id nor tags, so these filters always exclude them.
     if quality_ids is not None:
         specs = [s for s in specs if s.quality_id in quality_ids]
         if not specs:

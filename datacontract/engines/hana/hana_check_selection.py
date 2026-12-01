@@ -55,11 +55,7 @@ class CheckSelection:
         return True
 
     def inherit_tags(self, tags: Iterable[str] | None) -> CheckSelection:
-        """The selection for the checks of a schema or property with these ``tags``.
-
-        A schema or property that ``--tag`` names selects all of its checks, so the
-        tag criterion no longer applies to them.
-        """
+        """The selection below a schema or property with these ``tags``: all its checks once ``--tag`` names one."""
         if self.tags is not None and tags and not self.tags.isdisjoint(tags):
             return replace(self, tags=None)
         return self
