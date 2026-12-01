@@ -156,8 +156,35 @@ def test_render_native_untyped_and_leaf_forms():
     )
 
 
-def _physical_type_check(expected: SchemaProperty, structured_types):
-    """Run the physicalType check with no native type from the catalog."""
+def test_render_native_keeps_the_parameters_the_catalog_leaves_out():
+    # INFORMATION_SCHEMA.COLUMNS reports these as bare BINARY, DECFLOAT and VECTOR
+    assert _render_native(json.loads('{"type":"BINARY","length":16,"byteLength":16,"nullable":true,"fixed":true}')) == (
+        "BINARY(16)"
+    )
+    assert _render_native(json.loads('{"type":"DECFLOAT","precision":38,"nullable":true}')) == "DECFLOAT(38)"
+    assert (
+        _render_native(
+            json.loads(
+                '{"type":"VECTOR","nullable":true,"vectorElementType":{"type":"REAL","nullable":false},"dimension":3}'
+            )
+        )
+        == "VECTOR(FLOAT, 3)"
+    )
+    assert (
+        _render_native(
+            json.loads(
+                '{"type":"VECTOR","nullable":true,'
+                '"vectorElementType":{"type":"FIXED","precision":38,"scale":0,"nullable":false},"dimension":3}'
+            )
+        )
+        == "VECTOR(INT, 3)"
+    )
+    assert _render_native({"type": "BINARY"}) == "BINARY"
+    assert _render_native({"type": "VECTOR"}) == "VECTOR"
+
+
+def _physical_type_check(expected: SchemaProperty, structured_types, native_types=None):
+    """Run the physicalType check, by default with no native type from the catalog."""
     spec = CheckSpec(
         key="k",
         category="schema",
@@ -173,7 +200,7 @@ def _physical_type_check(expected: SchemaProperty, structured_types):
     )
     run = Run.create_run()
     run.checks = [Check(id="k", key="k", category="schema", type=spec.type, name=spec.name, model="m", field="s_obj")]
-    _run_physical_type(run, None, None, {"S_OBJ": "map<string, json>"}, None, spec, structured_types)
+    _run_physical_type(run, None, None, {"S_OBJ": "map<string, json>"}, native_types, spec, structured_types)
     return run.checks[0]
 
 
@@ -228,6 +255,30 @@ def test_physical_type_compares_against_the_recovered_native_type():
     check = _physical_type_check(wrong, {"s_obj": tree})
     assert check.result == ResultEnum.failed
     assert "but the column is 'OBJECT(a NUMBER(38,0), b VARCHAR(16777216))'" in check.reason
+
+
+def test_physical_type_takes_the_parameters_the_catalog_leaves_out_from_show_columns():
+    recovered = {"s_obj": _prop('{"type":"BINARY","length":16,"byteLength":16,"nullable":true,"fixed":true}')}
+    catalog = {"s_obj": "BINARY"}
+
+    declared = SchemaProperty(name="s_obj", logicalType="string", physicalType="BINARY(16)")
+    check = _physical_type_check(declared, recovered, catalog)
+    assert check.result == ResultEnum.passed
+    assert check.diagnostics["actual"] == "BINARY(16)"
+
+    wrong = SchemaProperty(name="s_obj", logicalType="string", physicalType="BINARY(8)")
+    check = _physical_type_check(wrong, recovered, catalog)
+    assert check.result == ResultEnum.failed
+    assert check.reason == "expected physical type 'BINARY(8)' but the column is 'BINARY(16)'"
+
+    # a column the catalog describes in full keeps the catalog's type
+    check = _physical_type_check(
+        SchemaProperty(name="s_obj", logicalType="object", physicalType="VARIANT"),
+        {"s_obj": _to_property({"type": "VARIANT"})},
+        {"s_obj": "VARIANT"},
+    )
+    assert check.result == ResultEnum.passed
+    assert check.diagnostics["actual"] == "VARIANT"
 
 
 def test_fetch_keeps_unverifiable_leaves_and_drops_scalars(monkeypatch):
