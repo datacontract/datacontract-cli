@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract import` commands that produce `examples` accept `--no-examples` to leave them out (#1843)
 
 ### Changed
+- `datacontract test --tag` also selects the schema and quality checks of a schema or property with a matching tag
 - `datacontract lint` and `test` reject the schema `logicalType: blob`, which ODCS does not allow (#1859)
 - `datacontract import odata` writes `entitySet` or `singleton` as the schema `physicalType` instead of the custom properties `odataMetadataUrl` and `odataEntitySet` (#1842 @jahlen)
 
