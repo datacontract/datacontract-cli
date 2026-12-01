@@ -52,24 +52,24 @@ schema:
   - name: order_id
     physicalType: '9'
     description: Field order_id
+    customProperties:
+    - property: protoFieldNumber
+      value: 1
     logicalType: string
     required: false
   - name: order_timestamp
     physicalType: '9'
     description: Field order_timestamp
+    customProperties:
+    - property: protoFieldNumber
+      value: 2
     logicalType: string
     required: false
   - name: customer_id
     physicalType: '9'
     description: Field customer_id
-    logicalType: string
-    required: false
-  - name: order_total
-    physicalType: '3'
-    description: Field order_total
-    logicalType: integer
-    required: false
-  - name: status
+    customProperties:
+    - property: protoFieldNumber
 # …
 ```
 
