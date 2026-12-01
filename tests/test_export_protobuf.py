@@ -210,3 +210,82 @@ schema:
 
     with pytest.raises(DataContractException):
         to_protobuf(data_contract)
+
+
+def test_to_protobuf_pinned_field_numbers():
+    odcs_yaml = """
+kind: DataContract
+apiVersion: v3.1.0
+id: test_protobuf
+schema:
+  - name: Product
+    properties:
+      - name: id
+        logicalType: string
+        customProperties:
+          - property: protoFieldNumber
+            value: 7
+      - name: name
+        logicalType: string
+      - name: price
+        logicalType: number
+        customProperties:
+          - property: protoFieldNumber
+            value: "2"
+      - name: stock
+        logicalType: integer
+"""
+    data_contract = OpenDataContractStandard(**yaml.safe_load(odcs_yaml))
+
+    result = to_protobuf(data_contract)
+
+    assert "string id = 7;" in result
+    assert "string name = 1;" in result
+    assert "double price = 2;" in result
+    assert "int32 stock = 3;" in result
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5"])
+def test_to_protobuf_invalid_field_number(value):
+    odcs_yaml = f"""
+kind: DataContract
+apiVersion: v3.1.0
+id: test_protobuf
+schema:
+  - name: Product
+    properties:
+      - name: id
+        logicalType: string
+        customProperties:
+          - property: protoFieldNumber
+            value: "{value}"
+"""
+    data_contract = OpenDataContractStandard(**yaml.safe_load(odcs_yaml))
+
+    with pytest.raises(DataContractException):
+        to_protobuf(data_contract)
+
+
+def test_to_protobuf_duplicate_field_number():
+    odcs_yaml = """
+kind: DataContract
+apiVersion: v3.1.0
+id: test_protobuf
+schema:
+  - name: Product
+    properties:
+      - name: id
+        logicalType: string
+        customProperties:
+          - property: protoFieldNumber
+            value: 4
+      - name: name
+        logicalType: string
+        customProperties:
+          - property: protoFieldNumber
+            value: 4
+"""
+    data_contract = OpenDataContractStandard(**yaml.safe_load(odcs_yaml))
+
+    with pytest.raises(DataContractException):
+        to_protobuf(data_contract)

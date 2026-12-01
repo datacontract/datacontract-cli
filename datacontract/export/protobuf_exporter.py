@@ -363,8 +363,17 @@ def to_protobuf_message(
                 result += nested_message + "\n"
 
     # Phase 2: Create all fields
-    number = 1
+    pinned_numbers = _get_pinned_field_numbers(model_name, properties)
+    taken = set(pinned_numbers.values())
+    number = 0
     for prop in properties:
+        if prop.name in pinned_numbers:
+            field_number = pinned_numbers[prop.name]
+        else:
+            number += 1
+            while number in taken:
+                number += 1
+            field_number = number
         field_name = prop.name  # snake_case (preserve as in YAML)
         field_decl = _get_field_declaration(prop)
         field_desc = prop.description or ""
@@ -373,11 +382,39 @@ def to_protobuf_message(
         if field_desc:
             result += f"// {field_desc}\n{indent(indent_level + 1)}"
 
-        result += f"{field_decl} {field_name} = {number};\n"
-        number += 1
+        result += f"{field_decl} {field_name} = {field_number};\n"
 
     result += f"{indent(indent_level)}}}\n"
     return result
+
+
+def _get_pinned_field_numbers(model_name: str, properties: List[SchemaProperty]) -> dict:
+    """
+    Returns the field numbers set with the "protoFieldNumber" custom property as name -> number.
+    Fields without the property are numbered by position around the pinned numbers.
+    """
+    pinned = {}
+    for prop in properties:
+        value = _get_config_value(prop, "protoFieldNumber")
+        if value is None:
+            continue
+        if isinstance(value, bool) or not str(value).strip().isdigit() or int(value) < 1:
+            raise DataContractException(
+                type="protobuf-export",
+                name="invalid-proto-field-number",
+                reason=f"Invalid protoFieldNumber '{value}' on field '{prop.name}' of '{model_name}'. "
+                "Must be a positive integer.",
+                engine="datacontract-cli",
+            )
+        if int(value) in pinned.values():
+            raise DataContractException(
+                type="protobuf-export",
+                name="duplicate-proto-field-number",
+                reason=f"protoFieldNumber {value} is used by more than one field of '{model_name}'.",
+                engine="datacontract-cli",
+            )
+        pinned[prop.name] = int(value)
+    return pinned
 
 
 def indent(indent_level: int) -> str:
