@@ -19,6 +19,7 @@ DATABRICKS_ENV_VARS = [
     "DATACONTRACT_DATABRICKS_CLIENT_SECRET",
     "DATACONTRACT_DATABRICKS_PROFILE",
     "DATACONTRACT_DATABRICKS_AUTH_TYPE",
+    "DATACONTRACT_DATABRICKS_SCOPES",
     "DATACONTRACT_DATABRICKS_CATALOG",
     "DATACONTRACT_DATABRICKS_SCHEMA",
 ]
@@ -116,7 +117,23 @@ def test_oauth_service_principal_uses_the_sdk_service_principal_provider(
         "host": "https://dbc-x.cloud.databricks.com",
         "client_id": "client-id",
         "client_secret": "client-secret",
+        # the SDK then requests all-apis
+        "scopes": None,
     }
+
+
+def test_oauth_service_principal_requests_the_configured_scopes(
+    clean_databricks_env, captured_connect, patched_databricks_sdk
+):
+    """A secret limited to SQL cannot mint the SDK's default all-apis scope."""
+    clean_databricks_env.setenv("DATACONTRACT_DATABRICKS_CLIENT_ID", "client-id")
+    clean_databricks_env.setenv("DATACONTRACT_DATABRICKS_CLIENT_SECRET", "client-secret")
+    clean_databricks_env.setenv("DATACONTRACT_DATABRICKS_SCOPES", "sql:restricted-query")
+
+    _connect()
+    captured_connect["credentials_provider"]()
+
+    assert patched_databricks_sdk["config_kwargs"]["scopes"] == ["sql:restricted-query"]
 
 
 def test_oauth_service_principal_falls_back_without_oidc_endpoints(
@@ -141,7 +158,18 @@ def test_config_profile_uses_unified_auth(clean_databricks_env, captured_connect
     header_factory = captured_connect["credentials_provider"]()
 
     assert header_factory() == "unified-auth-header-factory"
-    assert patched_databricks_sdk["config_kwargs"] == {"profile": "my-profile"}
+    # None keeps the scopes the profile names
+    assert patched_databricks_sdk["config_kwargs"] == {"profile": "my-profile", "scopes": None}
+
+
+def test_config_profile_requests_the_configured_scopes(clean_databricks_env, captured_connect, patched_databricks_sdk):
+    clean_databricks_env.setenv("DATACONTRACT_DATABRICKS_PROFILE", "my-profile")
+    clean_databricks_env.setenv("DATACONTRACT_DATABRICKS_SCOPES", "sql")
+
+    _connect()
+    captured_connect["credentials_provider"]()
+
+    assert patched_databricks_sdk["config_kwargs"] == {"profile": "my-profile", "scopes": ["sql"]}
 
 
 def test_token_wins_over_service_principal(clean_databricks_env, captured_connect):

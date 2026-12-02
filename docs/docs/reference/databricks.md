@@ -30,10 +30,25 @@ servers:
 | `DATACONTRACT_DATABRICKS_CLIENT_SECRET` | `dose0000...` | Service principal OAuth secret (used with the client ID) |
 | `DATACONTRACT_DATABRICKS_PROFILE` | `my-profile` | A profile from `~/.databrickscfg` (Databricks SDK unified auth) |
 | `DATACONTRACT_DATABRICKS_AUTH_TYPE` | `databricks-oauth` | Explicit connector auth type, e.g. for interactive U2M browser login |
+| `DATACONTRACT_DATABRICKS_SCOPES` | `sql:restricted-query` | OAuth scopes to request for the service principal or profile, separated by spaces or commas. Default: `all-apis`, or the profile's `scopes` |
 
 The authentication method is selected from the variables you set, in this order: PAT → OAuth service principal (`CLIENT_ID` + `CLIENT_SECRET`) → config profile → explicit `AUTH_TYPE`. `catalog` and `schema` come from the contract's `servers` block, and can be overridden with `DATACONTRACT_DATABRICKS_CATALOG` and `DATACONTRACT_DATABRICKS_SCHEMA`; `DATACONTRACT_DATABRICKS_SERVER_HOSTNAME` overrides the contract's `host`.
 
 `datacontract import unity` needs only the hostname plus a PAT or profile; `datacontract test` additionally needs `DATACONTRACT_DATABRICKS_HTTP_PATH`. When a `spark` session is passed programmatically (notebook/pipeline), no credentials are needed at all.
+
+### OAuth scopes
+
+An OAuth secret of a service principal only mints tokens within the scopes it was created with. Without `DATACONTRACT_DATABRICKS_SCOPES`, the CLI requests `all-apis`, which works for secrets created with **all APIs** and for secrets created before Databricks introduced scopes. For a secret with narrower scopes, the token request fails with `Scopes 'all-apis' are not assigned to the client`: set `DATACONTRACT_DATABRICKS_SCOPES` to scopes the secret has.
+
+`datacontract test` runs SQL through the SQL warehouse, so it needs the `sql` scope. `sql:read` and `all-apis:read` are not enough to open a SQL session. For read-only testing, `sql:restricted-query` is the least privilege: per the [Databricks documentation](https://docs.databricks.com/aws/en/dev-tools/auth/scope-modifiers), it allows read-only queries such as `SELECT` and `DESCRIBE` through SQL drivers and connectors. This value has not been verified end to end with the CLI yet.
+
+```bash
+DATACONTRACT_DATABRICKS_CLIENT_ID=<service-principal-client-id>
+DATACONTRACT_DATABRICKS_CLIENT_SECRET=<oauth-secret>
+DATACONTRACT_DATABRICKS_SCOPES=sql:restricted-query
+```
+
+The scopes do not apply to a PAT or to `DATACONTRACT_DATABRICKS_AUTH_TYPE`, and `datacontract import unity` does not read them.
 
 ## Data types
 
