@@ -74,11 +74,11 @@ schema:
           function: is_in_list
           arguments:
             allowed:
-              - click
-              - view
-              - purchase
-              - like
-              - share
+              - "'click'"
+              - "'view'"
+              - "'purchase'"
+              - "'like'"
+              - "'share'"
   - name: interaction_timestamp
     physicalType: timestamp
     description: Timestamp of the interaction.
@@ -96,11 +96,11 @@ schema:
     - type: custom
       engine: dqx
       implementation:
-        criticality: warning
+        criticality: warn
         check:
-          function: not_in_future
+          function: is_not_in_future
           arguments:
-            offset: 1h
+            offset: 3600
   - name: item_id
     physicalType: string
     description: Identifier of the item interacted with.
@@ -110,7 +110,7 @@ schema:
     - type: custom
       engine: dqx
       implementation:
-        criticality: minor
+        criticality: warn
         check:
           function: is_not_null
   - name: interaction_value
@@ -122,7 +122,7 @@ schema:
     - type: custom
       engine: dqx
       implementation:
-        criticality: minor
+        criticality: warn
         check:
           function: is_in_range
           arguments:
@@ -137,7 +137,7 @@ schema:
     - type: custom
       engine: dqx
       implementation:
-        criticality: minor
+        criticality: warn
         check:
           function: regex_match
           arguments:
@@ -151,14 +151,14 @@ schema:
     - type: custom
       engine: dqx
       implementation:
-        criticality: minor
+        criticality: warn
         check:
           function: is_in_list
           arguments:
             allowed:
-              - mobile
-              - desktop
-              - tablet
+              - "'mobile'"
+              - "'desktop'"
+              - "'tablet'"
   - name: interaction_date
     physicalType: string
     description: Date of the interaction.
@@ -182,7 +182,7 @@ schema:
     - type: custom
       engine: dqx
       implementation:
-        criticality: minor
+        criticality: warn
         check:
           function: is_older_than_n_days
           arguments:
@@ -196,7 +196,7 @@ schema:
     - type: custom
       engine: dqx
       implementation:
-        criticality: minor
+        criticality: warn
         check:
           function: sql_expression
           arguments:
@@ -216,7 +216,7 @@ schema:
       - type: custom
         engine: dqx
         implementation:
-          criticality: minor
+          criticality: warn
           check:
             function: is_in_range
             arguments:
@@ -231,14 +231,14 @@ schema:
       - type: custom
         engine: dqx
         implementation:
-          criticality: minor
+          criticality: warn
           check:
             function: is_in_list
             arguments:
               allowed:
-                - male
-                - female
-                - other
+                - "'male'"
+                - "'female'"
+                - "'other'"
     - name: location_details
       physicalType: struct
       description: Nested location information.
@@ -259,7 +259,7 @@ schema:
         - type: custom
           engine: dqx
           implementation:
-            criticality: minor
+            criticality: warn
             check:
               function: regex_match
               arguments:
@@ -273,7 +273,7 @@ schema:
     - type: custom
       engine: dqx
       implementation:
-        criticality: minor
+        criticality: warn
         check:
           function: is_not_null_and_not_empty_array
     items:
@@ -295,7 +295,7 @@ schema:
       - type: custom
         engine: dqx
         implementation:
-          criticality: minor
+          criticality: warn
           check:
             function: regex_match
             arguments:
@@ -309,15 +309,15 @@ schema:
       - type: custom
         engine: dqx
         implementation:
-          criticality: minor
+          criticality: warn
           check:
             function: is_in_list
             arguments:
               allowed:
-                - mobile
-                - desktop
-                - tablet
-                - tv
+                - "'mobile'"
+                - "'desktop'"
+                - "'tablet'"
+                - "'tv'"
   quality:
   - description: All quality rules for valid user interactions.
     type: custom
@@ -336,7 +336,7 @@ schema:
     type: custom
     engine: dqx
     implementation:
-      criticality: "warning"
+      criticality: "warn"
       filter: "interaction_type = 'purchase'"
       check:
         function: "is_in_range"
@@ -348,20 +348,20 @@ schema:
     type: custom
     engine: dqx
     implementation:
-      criticality: "minor"
+      criticality: "warn"
       filter: "device = 'mobile'"
       check:
         function: "is_in_list"
         arguments:
           column: device
           allowed:
-            - mobile
-            - tablet
+            - "'mobile'"
+            - "'tablet'"
   - description: Age should be within limits
     type: custom
     engine: dqx
     implementation:
-      criticality: "minor"
+      criticality: "warn"
       filter: "user_profile.age IS NOT NULL"
       check:
         function: "is_in_range"

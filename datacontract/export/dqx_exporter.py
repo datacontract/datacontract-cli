@@ -1,9 +1,29 @@
-from typing import Any, Dict, List, Union
+import logging
+from typing import Any, Dict, List, Tuple
 
 import yaml
 from open_data_contract_standard.model import DataQuality, OpenDataContractStandard, SchemaObject, SchemaProperty
 
 from datacontract.export.exporter import Exporter, _check_schema_name_for_export
+
+logger = logging.getLogger(__name__)
+
+DQX_CONTRACT_GUIDE = "https://databrickslabs.github.io/dqx/docs/guide/data_contract_quality_rules_generation/"
+
+# DQX check functions that take a list of `columns` instead of a single `column`
+COLUMNS_FUNCTIONS = ("is_unique", "foreign_key", "compare_datasets", "has_valid_schema", "sql_expression")
+# DQX check functions that take no column argument
+NO_COLUMN_FUNCTIONS = ("sql_query", "is_older_than_col2_for_n_days")
+
+
+class DqxDumper(yaml.Dumper):
+    """Writes strings with a single quote, such as the DQX string literal "'click'", in double quotes."""
+
+
+DqxDumper.add_representer(
+    str,
+    lambda dumper, value: dumper.represent_scalar("tag:yaml.org,2002:str", value, style='"' if "'" in value else None),
+)
 
 
 class DqxKeys:
@@ -33,16 +53,29 @@ class DqxExporter(Exporter):
 
 def to_dqx_yaml(model_value: SchemaObject) -> str:
     """
-    Converts the data contract's quality checks to DQX YAML format.
+    Converts the DQX quality rules of a schema to a DQX check file and warns about the skipped other rules.
 
     Args:
         model_value (SchemaObject): The schema object to convert.
 
     Returns:
-        str: YAML representation of the data contract's quality checks.
+        str: YAML representation of the schema's DQX checks.
     """
-    extracted_rules = extract_quality_rules(model_value)
-    return yaml.dump(extracted_rules, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    skipped: List[Tuple[str, str]] = []
+    checks = []
+    for prop in model_value.properties or []:
+        checks.extend(extract_quality_rules_from_property(prop, prop.name, skipped))
+    checks.extend(dqx_checks(model_value.quality, "", skipped))
+
+    if skipped:
+        names = [f"{column_path or model_value.name} ({label})" for column_path, label in skipped]
+        listed = ", ".join(names) if len(names) <= 6 else ", ".join(names[:5]) + f" and {len(names) - 5} others"
+        logger.warning(
+            f"Skipped quality rules that are not DQX checks (type: custom, engine: dqx): {listed}. "
+            f"DQX can generate checks from them with its DataContractRulesGenerator: {DQX_CONTRACT_GUIDE}"
+        )
+
+    return yaml.dump(checks, Dumper=DqxDumper, sort_keys=False, allow_unicode=True, default_flow_style=False)
 
 
 def process_quality_rule(rule: DataQuality, column_name: str) -> Dict[str, Any]:
@@ -58,8 +91,9 @@ def process_quality_rule(rule: DataQuality, column_name: str) -> Dict[str, Any]:
     """
     implementation = rule.implementation
     check = implementation[DqxKeys.CHECK]
+    function = check[DqxKeys.FUNCTION]
 
-    if column_name:
+    if column_name and function not in NO_COLUMN_FUNCTIONS:
         arguments = check.setdefault(DqxKeys.ARGUMENTS, {})
 
         if (
@@ -67,100 +101,54 @@ def process_quality_rule(rule: DataQuality, column_name: str) -> Dict[str, Any]:
             and DqxKeys.COL_NAMES not in arguments
             and DqxKeys.COLUMNS not in arguments
         ):
-            if check[DqxKeys.FUNCTION] not in ("is_unique", "foreign_key"):
-                arguments[DqxKeys.COL_NAME] = column_name
-            else:
+            if function in COLUMNS_FUNCTIONS:
                 arguments[DqxKeys.COLUMNS] = [column_name]
+            else:
+                arguments[DqxKeys.COL_NAME] = column_name
 
     return implementation
 
 
-def dqx_rules(quality: List[DataQuality] | None) -> List[DataQuality]:
-    """Returns the quality rules that hold a DQX check, skipping all other rules (library metrics, SQL, text)."""
-    return [rule for rule in quality or [] if rule.engine == "dqx" and isinstance(rule.implementation, dict)]
-
-
-def extract_quality_rules(
-    data: Union[SchemaObject, SchemaProperty, DataQuality], column_path: str = ""
-) -> List[Dict[str, Any]]:
+def dqx_checks(quality: List[DataQuality] | None, column_path: str, skipped: List[Tuple[str, str]]) -> List[Dict]:
     """
-    Recursively extracts all quality rules from a data contract structure.
+    Returns the DQX checks of the given quality rules and adds all other rules (library, SQL, text) to skipped.
 
     Args:
-        data (Union[SchemaObject, SchemaProperty, DataQuality]): The schema object, property, or quality rule.
-        column_path (str, optional): The current path in the schema hierarchy. Defaults to "".
+        quality (List[DataQuality] | None): The quality rules of a schema or property.
+        column_path (str): The full path to the column the rules are on, empty for schema rules.
+        skipped (List[Tuple[str, str]]): Collects the column path and a label of each skipped rule.
 
     Returns:
-        List[Dict[str, Any]]: A list of quality rule specifications.
+        List[Dict]: The DQX checks.
     """
-    quality_rules = []
-
-    if isinstance(data, DataQuality):
-        return [process_quality_rule(data, column_path)]
-
-    if isinstance(data, SchemaObject):
-        # Process properties
-        if data.properties:
-            for prop in data.properties:
-                current_path = build_column_path(column_path, prop.name)
-
-                if prop.properties:
-                    # Property is a struct-like object, recurse deeper
-                    quality_rules.extend(extract_quality_rules_from_property(prop, current_path))
-                else:
-                    # Process quality rules at leaf properties
-                    for rule in dqx_rules(prop.quality):
-                        quality_rules.append(process_quality_rule(rule, current_path))
-
-        # Process any quality rules attached directly to the schema
-        for rule in dqx_rules(data.quality):
-            quality_rules.append(process_quality_rule(rule, column_path))
-
-    return quality_rules
+    checks = []
+    for rule in quality or []:
+        if rule.engine == "dqx" and isinstance(rule.implementation, dict):
+            checks.append(process_quality_rule(rule, column_path))
+        else:
+            skipped.append((column_path, rule.name or rule.metric or rule.rule or rule.type or "quality rule"))
+    return checks
 
 
-def extract_quality_rules_from_property(prop: SchemaProperty, column_path: str) -> List[Dict[str, Any]]:
+def extract_quality_rules_from_property(
+    prop: SchemaProperty, column_path: str, skipped: List[Tuple[str, str]]
+) -> List[Dict[str, Any]]:
     """
-    Recursively extracts quality rules from a property and its nested properties.
+    Recursively extracts the DQX checks of a property, its nested properties, and its array items.
 
     Args:
         prop (SchemaProperty): The property to process.
         column_path (str): The current path in the schema hierarchy.
+        skipped (List[Tuple[str, str]]): Collects the quality rules that are not DQX checks.
 
     Returns:
-        List[Dict[str, Any]]: A list of quality rule specifications.
+        List[Dict[str, Any]]: A list of DQX checks.
     """
-    quality_rules = []
-
-    # Process nested properties
-    if prop.properties:
-        for nested_prop in prop.properties:
-            nested_path = build_column_path(column_path, nested_prop.name)
-
-            if nested_prop.properties:
-                # Recurse deeper
-                quality_rules.extend(extract_quality_rules_from_property(nested_prop, nested_path))
-            else:
-                # Process quality rules at leaf properties
-                for rule in dqx_rules(nested_prop.quality):
-                    quality_rules.append(process_quality_rule(rule, nested_path))
-
-    # Process quality rules at this property level
-    for rule in dqx_rules(prop.quality):
-        quality_rules.append(process_quality_rule(rule, column_path))
-
-    return quality_rules
-
-
-def build_column_path(current_path: str, key: str) -> str:
-    """
-    Builds the full column path by concatenating parent path with current key.
-
-    Args:
-        current_path (str): The current path prefix.
-        key (str): The current field's key.
-
-    Returns:
-        str: The full path.
-    """
-    return f"{current_path}.{key}" if current_path else key
+    checks = []
+    for nested_prop in prop.properties or []:
+        checks.extend(extract_quality_rules_from_property(nested_prop, f"{column_path}.{nested_prop.name}", skipped))
+    if prop.items is not None:
+        # A check on the array items runs on the array column
+        checks.extend(extract_quality_rules_from_property(prop.items, column_path, skipped))
+    checks.extend(dqx_checks(prop.quality, column_path, skipped))
+    return checks
