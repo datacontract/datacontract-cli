@@ -159,10 +159,12 @@ schema:
                 function: is_in_list
                 arguments:
                   allowed:
-                    - click
-                    - view
-                    - purchase
+                    - "'click'"
+                    - "'view'"
+                    - "'purchase'"
 ```
+
+Since DQX 0.16, a bare string in `allowed` is a column expression, so quote string values (`"'click'"`).
 
 Export these to a DQX check file with [`datacontract export dqx`](../exports/dqx.md).
 

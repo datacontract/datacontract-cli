@@ -1,3 +1,5 @@
+import logging
+
 import yaml
 from typer.testing import CliRunner
 
@@ -29,7 +31,10 @@ def test_to_dqx():
         {"check": {"arguments": {"columns": ["user_id"]}, "function": "is_unique"}, "criticality": "error"},
         {
             "check": {
-                "arguments": {"allowed": ["click", "view", "purchase", "like", "share"], "column": "interaction_type"},
+                "arguments": {
+                    "allowed": ["'click'", "'view'", "'purchase'", "'like'", "'share'"],
+                    "column": "interaction_type",
+                },
                 "function": "is_in_list",
             },
             "criticality": "error",
@@ -42,30 +47,30 @@ def test_to_dqx():
             "criticality": "error",
         },
         {
-            "check": {"arguments": {"column": "interaction_timestamp", "offset": "1h"}, "function": "not_in_future"},
-            "criticality": "warning",
+            "check": {"arguments": {"column": "interaction_timestamp", "offset": 3600}, "function": "is_not_in_future"},
+            "criticality": "warn",
         },
-        {"check": {"arguments": {"column": "item_id"}, "function": "is_not_null"}, "criticality": "minor"},
+        {"check": {"arguments": {"column": "item_id"}, "function": "is_not_null"}, "criticality": "warn"},
         {
             "check": {
                 "arguments": {"column": "interaction_value", "max_limit": 1000, "min_limit": 0},
                 "function": "is_in_range",
             },
-            "criticality": "minor",
+            "criticality": "warn",
         },
         {
             "check": {
                 "arguments": {"column": "location", "regex": "^[A-Za-z]+(?:[\\s-][A-Za-z]+)*$"},
                 "function": "regex_match",
             },
-            "criticality": "minor",
+            "criticality": "warn",
         },
         {
             "check": {
-                "arguments": {"allowed": ["mobile", "desktop", "tablet"], "column": "device"},
+                "arguments": {"allowed": ["'mobile'", "'desktop'", "'tablet'"], "column": "device"},
                 "function": "is_in_list",
             },
-            "criticality": "minor",
+            "criticality": "warn",
         },
         {
             "check": {
@@ -79,56 +84,56 @@ def test_to_dqx():
                 "arguments": {"column": "time_since_last_interaction", "days": 30},
                 "function": "is_older_than_n_days",
             },
-            "criticality": "minor",
+            "criticality": "warn",
         },
         {
             "check": {
-                "arguments": {"column": "is_active", "expression": "is_active IN ('true', 'false')"},
+                "arguments": {"columns": ["is_active"], "expression": "is_active IN ('true', 'false')"},
                 "function": "sql_expression",
             },
-            "criticality": "minor",
+            "criticality": "warn",
         },
         {
             "check": {
                 "arguments": {"column": "user_profile.age", "max_limit": 120, "min_limit": 13},
                 "function": "is_in_range",
             },
-            "criticality": "minor",
+            "criticality": "warn",
         },
         {
             "check": {
-                "arguments": {"allowed": ["male", "female", "other"], "column": "user_profile.gender"},
+                "arguments": {"allowed": ["'male'", "'female'", "'other'"], "column": "user_profile.gender"},
                 "function": "is_in_list",
             },
-            "criticality": "minor",
+            "criticality": "warn",
         },
         {
             "check": {
                 "arguments": {"column": "user_profile.location_details.country", "regex": "^[A-Z]{2}$"},
                 "function": "regex_match",
             },
-            "criticality": "minor",
+            "criticality": "warn",
         },
         {
             "check": {"arguments": {"column": "related_items"}, "function": "is_not_null_and_not_empty_array"},
-            "criticality": "minor",
+            "criticality": "warn",
         },
         {
             "check": {
                 "arguments": {"column": "interaction_context.page_url", "regex": "^https?://.+$"},
                 "function": "regex_match",
             },
-            "criticality": "minor",
+            "criticality": "warn",
         },
         {
             "check": {
                 "arguments": {
-                    "allowed": ["mobile", "desktop", "tablet", "tv"],
+                    "allowed": ["'mobile'", "'desktop'", "'tablet'", "'tv'"],
                     "column": "interaction_context.device_type",
                 },
                 "function": "is_in_list",
             },
-            "criticality": "minor",
+            "criticality": "warn",
         },
         {
             "check": {
@@ -143,12 +148,12 @@ def test_to_dqx():
                 "arguments": {"column": "interaction_value", "max_limit": 1000, "min_limit": 0},
                 "function": "is_in_range",
             },
-            "criticality": "warning",
+            "criticality": "warn",
             "filter": "interaction_type = 'purchase'",
         },
         {
-            "check": {"arguments": {"allowed": ["mobile", "tablet"], "column": "device"}, "function": "is_in_list"},
-            "criticality": "minor",
+            "check": {"arguments": {"allowed": ["'mobile'", "'tablet'"], "column": "device"}, "function": "is_in_list"},
+            "criticality": "warn",
             "filter": "device = 'mobile'",
         },
         {
@@ -156,7 +161,7 @@ def test_to_dqx():
                 "arguments": {"column": "user_profile.age", "max_limit": 120, "min_limit": 13},
                 "function": "is_in_range",
             },
-            "criticality": "minor",
+            "criticality": "warn",
             "filter": "user_profile.age IS NOT NULL",
         },
         {
@@ -210,3 +215,131 @@ def test_extract_none_from_datacontract_without_quality():
     expected_rules = []
 
     assert yaml.safe_load(actual) == expected_rules
+
+
+def test_to_dqx_skips_rules_it_cannot_export(caplog):
+    data_contract_str = """
+apiVersion: v3.1.0
+kind: DataContract
+id: orders
+version: 1.0.0
+status: active
+schema:
+  - name: orders
+    quality:
+      - metric: rowCount
+        mustBeGreaterThan: 100000
+      - type: sql
+        query: SELECT COUNT(*) FROM orders
+        mustBeGreaterThan: 0
+    properties:
+      - name: order_status
+        logicalType: string
+        quality:
+          - type: library
+            metric: invalidValues
+            arguments:
+              validValues: [pending, shipped]
+            mustBe: 0
+          - type: text
+            description: Status values are documented in the order handbook.
+          - type: custom
+            engine: dqx
+            name: no_check_block
+            implementation:
+              criticality: error
+              function: is_not_null
+          - type: custom
+            engine: dqx
+            implementation:
+              criticality: error
+              check:
+                function: is_not_null
+      - name: tags
+        logicalType: array
+        items:
+          logicalType: string
+          quality:
+            - type: custom
+              engine: dqx
+              implementation:
+                criticality: error
+                check:
+                  function: is_in_list
+                  arguments:
+                    allowed: ["'new'"]
+"""
+    with caplog.at_level(logging.WARNING, logger="datacontract.export.dqx_exporter"):
+        actual = DataContract(data_contract_str=data_contract_str).export("dqx")
+
+    assert yaml.safe_load(actual) == [
+        {"criticality": "error", "check": {"function": "is_not_null", "arguments": {"column": "order_status"}}}
+    ]
+    assert "order_status (invalidValues), order_status (text), orders (rowCount), orders (sql)" in caplog.text
+    assert "without an implementation.check.function: order_status (no_check_block)" in caplog.text
+    assert "on array items, as DQX checks an array column only as a whole: tags[] (is_in_list)" in caplog.text
+
+
+def test_to_dqx_fills_in_the_column_where_the_check_names_none():
+    data_contract_str = """
+apiVersion: v3.1.0
+kind: DataContract
+id: orders
+version: 1.0.0
+status: active
+schema:
+  - name: orders
+    properties:
+      - name: order_id
+        logicalType: string
+        quality:
+          - type: custom
+            engine: DQX
+            implementation: &not_null
+              criticality: error
+              check:
+                function: is_not_null
+      - name: customer_id
+        logicalType: string
+        quality:
+          - type: custom
+            engine: dqx
+            implementation: *not_null
+          - type: custom
+            engine: dqx
+            implementation: |
+              criticality: warn
+              check:
+                function: is_not_null_and_not_empty
+                for_each_column: [customer_id, order_id]
+          - type: custom
+            engine: dqx
+            implementation:
+              criticality: warn
+              check:
+                function: sql_query
+                arguments:
+                  query: SELECT COUNT(*) = 0 AS condition FROM {{ input_view }}
+                  condition_column: condition
+"""
+    actual = DataContract(data_contract_str=data_contract_str).export("dqx")
+
+    assert "&" not in actual
+    assert yaml.safe_load(actual) == [
+        {"criticality": "error", "check": {"function": "is_not_null", "arguments": {"column": "order_id"}}},
+        {"criticality": "error", "check": {"function": "is_not_null", "arguments": {"column": "customer_id"}}},
+        {
+            "criticality": "warn",
+            "check": {"function": "is_not_null_and_not_empty", "for_each_column": ["customer_id", "order_id"]},
+        },
+        {
+            "criticality": "warn",
+            "check": {
+                "function": "sql_query",
+                "arguments": {
+                    "query": "SELECT COUNT(*) = 0 AS condition FROM {{ input_view }}",
+                    "condition_column": "condition",
+                },
+            },
+        },
+    ]
