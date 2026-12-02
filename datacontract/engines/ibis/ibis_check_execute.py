@@ -99,7 +99,7 @@ def _describe(spec: CheckSpec) -> str:
         return f"fields({spec.model}) in ({', '.join(spec.columns or [])})"
     if spec.threshold is not None:
         target = spec.field or spec.model
-        return f"{spec.metric.value}({target}) {spec.threshold.describe()}"
+        return spec.threshold.describe(f"{spec.metric.value}({target})", "%" if spec.threshold_is_percent else "")
     return spec.metric.value
 
 
@@ -1116,6 +1116,11 @@ def _run_physical_type(
         actual_native = structured_prop.physicalType
     else:
         actual_native = native_types.get(spec.field.lower()) if native_types else None
+        # Snowflake's catalog also reports BINARY, DECFLOAT and VECTOR as the bare token; SHOW COLUMNS
+        # has the length, the precision, and the element type and dimension.
+        recovered = structured_prop.physicalType if structured_prop is not None else None
+        if actual_native and recovered and recovered.upper().startswith(f"{actual_native.upper()}("):
+            actual_native = recovered
     _set_diagnostics(
         run,
         spec.key,
@@ -1275,9 +1280,9 @@ def _evaluate(run: Run, spec: CheckSpec, value, row_count: Optional[int] = None)
     threshold = spec.threshold
     odcs_threshold = None
     if threshold is not None:
-        is_range = threshold.op in (Op.BETWEEN, Op.NOT_BETWEEN)
         odcs_threshold = {
-            _ODCS_OPERATORS[threshold.op]: [threshold.value, threshold.value2] if is_range else threshold.value
+            _ODCS_OPERATORS[c.op]: [c.value, c.value2] if c.op in (Op.BETWEEN, Op.NOT_BETWEEN) else c.value
+            for c in threshold.comparisons
         }
 
     diag = _diag(
@@ -1315,7 +1320,7 @@ def _evaluate(run: Run, spec: CheckSpec, value, row_count: Optional[int] = None)
     elif is_percent:
         reason = (
             f"Actual {spec.metric.value}({target}) was {percent}% ({value} of {row_count} rows), "
-            f"expected {spec.threshold.describe()}%"
+            f"expected {spec.threshold.describe(unit='%')}"
         )
     else:
         reason = f"Actual {spec.metric.value}({target}) was {value}, expected {spec.threshold.describe()}"

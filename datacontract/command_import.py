@@ -37,6 +37,14 @@ owner_option = Annotated[
     Optional[str], typer.Option(help="The owner or team responsible for managing the data contract.")
 ]
 id_option = Annotated[Optional[str], typer.Option(help="The identifier for the data contract.")]
+examples_option = Annotated[
+    bool,
+    typer.Option("--examples/--no-examples", help="Include example values in the data contract."),
+]
+data_examples_option = Annotated[
+    bool,
+    typer.Option("--examples/--no-examples", help="Include example values from the file in the data contract."),
+]
 
 
 def _write_result(result, output: Optional[Path]):
@@ -318,6 +326,7 @@ def import_unity(
 )
 def import_jsonschema(
     source: Annotated[Optional[str], typer.Option(help="Path to the JSON Schema file.")] = None,
+    examples: examples_option = True,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -327,7 +336,7 @@ def import_jsonschema(
     """Import a data contract from a JSON Schema file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="jsonschema", source=source, schema=schema, owner=owner, id=id
+        config=cli_config(), format="jsonschema", source=source, schema=schema, owner=owner, id=id, examples=examples
     )
     _write_result(result, output)
 
@@ -358,6 +367,7 @@ def import_xsd(
 )
 def import_json(
     source: Annotated[Optional[str], typer.Option(help="Path to the JSON data file.")] = None,
+    examples: data_examples_option = True,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -367,7 +377,7 @@ def import_json(
     """Import a data contract from a JSON file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="json", source=source, schema=schema, owner=owner, id=id
+        config=cli_config(), format="json", source=source, schema=schema, owner=owner, id=id, examples=examples
     )
     _write_result(result, output)
 
@@ -378,6 +388,7 @@ def import_json(
 )
 def import_odcs(
     source: Annotated[Optional[str], typer.Option(help="Path to the ODCS data contract file.")] = None,
+    examples: examples_option = True,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -387,7 +398,7 @@ def import_odcs(
     """Import a data contract from an ODCS file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="odcs", source=source, schema=schema, owner=owner, id=id
+        config=cli_config(), format="odcs", source=source, schema=schema, owner=owner, id=id, examples=examples
     )
     _write_result(result, output)
 
@@ -418,6 +429,7 @@ def import_parquet(
 )
 def import_csv(
     source: Annotated[Optional[str], typer.Option(help="Path to the CSV file.")] = None,
+    examples: data_examples_option = True,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -427,7 +439,7 @@ def import_csv(
     """Import a data contract from a CSV file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="csv", source=source, schema=schema, owner=owner, id=id
+        config=cli_config(), format="csv", source=source, schema=schema, owner=owner, id=id, examples=examples
     )
     _write_result(result, output)
 
@@ -458,6 +470,7 @@ def import_protobuf(
 )
 def import_pydantic_model(
     source: Annotated[Optional[str], typer.Option(help="Path to the Python file defining the Pydantic models.")] = None,
+    examples: examples_option = True,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -467,7 +480,13 @@ def import_pydantic_model(
     """Import a data contract from Pydantic models."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="pydantic-model", source=source, schema=schema, owner=owner, id=id
+        config=cli_config(),
+        format="pydantic-model",
+        source=source,
+        schema=schema,
+        owner=owner,
+        id=id,
+        examples=examples,
     )
     _write_result(result, output)
 
@@ -551,6 +570,7 @@ def import_iceberg(
 )
 def import_excel(
     source: Annotated[Optional[str], typer.Option(help="Path to the Excel file.")] = None,
+    examples: examples_option = True,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -560,7 +580,7 @@ def import_excel(
     """Import a data contract from an Excel file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="excel", source=source, schema=schema, owner=owner, id=id
+        config=cli_config(), format="excel", source=source, schema=schema, owner=owner, id=id, examples=examples
     )
     _write_result(result, output)
 
@@ -1052,19 +1072,23 @@ def import_athena(
 
 @import_app.command(
     name="odata",
-    epilog="Example: datacontract import odata --service-root-url https://example.com/odata/ --entity-set Products --output datacontract.yaml",
+    epilog="Example: datacontract import odata --service-root-url https://example.com/odata/ --resource Products --output datacontract.yaml",
 )
 def import_odata(
     service_root_url: Annotated[str, typer.Option(help="HTTP(S) root URL of the OData service.")],
     service_document_file: Annotated[
         Optional[Path],
-        typer.Option(help="Local JSON service document. Ignored when --entity-set is supplied."),
+        typer.Option(help="Local JSON service document. Ignored when --resource is supplied."),
+    ] = None,
+    resource: Annotated[
+        Optional[List[str]],
+        typer.Option(
+            help="Entity set or singleton to import (repeat for multiple resources). Without a selection, import all advertised sets and singletons."
+        ),
     ] = None,
     entity_set: Annotated[
         Optional[List[str]],
-        typer.Option(
-            help="EntitySet to import (repeat for multiple sets). If omitted, will import all sets from the service document."
-        ),
+        typer.Option(hidden=True, help="Compatibility alias for --resource."),
     ] = None,
     metadata_url: Annotated[
         Optional[str],
@@ -1083,14 +1107,14 @@ def import_odata(
     id: id_option = None,
     debug: debug_option = None,
 ):
-    """Import a data contract from OData 4.x CSDL XML or JSON metadata, using a URL or local file."""
+    """Import entity sets and singletons from OData 4.x CSDL XML or JSON metadata, using a URL or local file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
         config=cli_config(),
         format="odata",
         source=service_root_url,
         odata_service_document_file=service_document_file,
-        odata_entity_set=entity_set,
+        odata_resource=(resource or []) + (entity_set or []) or None,
         odata_metadata_url=metadata_url,
         odata_metadata_file=metadata_file,
         owner=owner,
@@ -1105,7 +1129,9 @@ def import_odata(
     "--operation listOrders --output datacontract.yaml",
 )
 def import_openapi(
-    source: Annotated[Optional[str], typer.Option(help="Path to the OpenAPI 3.x document (YAML or JSON).")] = None,
+    source: Annotated[
+        Optional[str], typer.Option(help="Path to the OpenAPI 3.x or Swagger 2.0 document (YAML or JSON).")
+    ] = None,
     operation: Annotated[
         Optional[List[str]],
         typer.Option(
@@ -1115,17 +1141,24 @@ def import_openapi(
             "it is required unless the document has exactly one GET operation."
         ),
     ] = None,
+    examples: examples_option = True,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
     debug: debug_option = None,
 ):
-    """Import a data contract from the responses of GET or POST operations in an OpenAPI 3.x document."""
+    """Import a data contract from the responses of GET or POST operations in an OpenAPI 3.x or Swagger 2.0 document."""
     enable_debug_logging(debug)
     if not operation and source is not None and _interactive():
         operation = _ask_openapi_operations(source)
     result = DataContract.import_from_source(
-        config=cli_config(), format="openapi", source=source, openapi_operation=operation, owner=owner, id=id
+        config=cli_config(),
+        format="openapi",
+        source=source,
+        openapi_operation=operation,
+        owner=owner,
+        id=id,
+        examples=examples,
     )
     _write_result(result, output)
 

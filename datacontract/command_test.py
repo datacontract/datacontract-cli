@@ -126,7 +126,7 @@ def test(
     ] = None,
     output_format: Annotated[
         OutputFormat,
-        typer.Option(help="The target format for the test results. Accepted values: json, junit, oors (experimental)."),
+        typer.Option(help="The target format for the test results (oors is experimental)."),
     ] = None,
     checks: Annotated[
         str,
@@ -155,8 +155,8 @@ def test(
     tag: Annotated[
         str,
         typer.Option(
-            help="Comma-separated list of tags to run. Runs the quality rules declaring a matching "
-            "tag in their `tags`, no schema or service level checks. Omit to run everything."
+            help="Comma-separated list of tags to run. Runs the quality rules, schemas, and properties with one of "
+            "these tags, but no service level checks. Omit to run everything."
         ),
     ] = None,
     filter: Annotated[
