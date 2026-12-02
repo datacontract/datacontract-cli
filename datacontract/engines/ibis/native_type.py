@@ -345,8 +345,7 @@ def _read_bigquery(con, server: Server, model: str) -> Optional[dict[str, str]]:
 
 
 def _read_bigquery_function(con, server: Server, model: str) -> Optional[dict[str, str]]:
-    """A table function has no row in INFORMATION_SCHEMA.COLUMNS; the columns are in the `data_type` of its
-    INFORMATION_SCHEMA.ROUTINES row, as `TABLE<column TYPE, ...>`, which is NULL without `RETURNS TABLE`."""
+    """The columns of a table function, from its INFORMATION_SCHEMA.ROUTINES row (`TABLE<a INT64, ...>`)."""
     if not server.project or not server.dataset:
         return None
     query = (
@@ -363,7 +362,7 @@ def _read_bigquery_function(con, server: Server, model: str) -> Optional[dict[st
     try:
         columns = exp.DataType.build(f"STRUCT<{match.group(1)}>", dialect="bigquery").expressions
         return {c.name.lower(): c.args["kind"].sql(dialect="bigquery") for c in columns} or None
-    except Exception as e:  # a format this does not read falls back to the logicalType, as an unreadable catalog does
+    except Exception as e:  # unreadable, so the logicalType is compared instead
         logger.debug("Could not read the return type of table function %s: %s", model, e)
         return None
 
@@ -445,7 +444,7 @@ _READERS = {
 
 
 def fetch_native_types(con, server: Server, model: str, function: bool = False) -> Optional[dict[str, str]]:
-    """Return ``{column_name_lower: native_type_string}`` for ``model``, a BigQuery table function if ``function``.
+    """Return ``{column_name_lower: native_type_string}`` for ``model``, or for a table function if ``function``.
 
     Returns ``None`` when the native declared type is unavailable for this
     backend, so the caller skips physical type checks rather than failing them.

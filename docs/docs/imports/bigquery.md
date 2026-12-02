@@ -20,7 +20,7 @@ datacontract import bigquery \
 
 Repeat `--table` for multiple tables, or omit it to import every table in the dataset. Authentication uses Application Default Credentials (`gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS`).
 
-Table functions are imported with `--table-valued-function` (repeatable), or all at once with `--include-table-valued-functions`:
+Table functions are imported with `--table-valued-function` (repeatable), or all at once with `--include-table-valued-functions` (not both). Without `--table`, `--include-table-valued-functions` imports all tables of the dataset as well:
 
 ```bash
 datacontract import bigquery \
@@ -30,11 +30,11 @@ datacontract import bigquery \
   --output datacontract.yaml
 ```
 
-Without `--table` and `--table-valued-function`, all tables of the dataset are imported. `--include-table-valued-functions` adds every table function of the dataset to what is selected. With only `--table-valued-function`, just the named functions are imported.
+The schema gets `physicalType: table_valued_function`, with the columns of the function and its arguments (`name`, `logicalType`, `physicalType`, e.g. `ARRAY<STRING>`) in the `arguments` custom property. Without a `RETURNS TABLE`, the columns are inferred with a dry run of a call with NULL arguments, which is not possible for a function with an `ANY TYPE` argument; such a function is imported without columns, with a warning.
 
-The schema gets `physicalType: table_valued_function`, with the columns of the function and its arguments (`name`, `physicalType`, e.g. `ARRAY<STRING>`) in the `arguments` custom property. If the function has no `RETURNS TABLE`, the columns are inferred with a dry run of a call with NULL arguments, which a function with an `ANY TYPE` argument does not allow.
+An `ANY TYPE` argument accepts any type, so it is imported with `physicalType: ANY TYPE` and without a `logicalType` (ODCS has no logical type for it); every other argument has both.
 
-To test a function, set the `value` of each argument to the SQL literal to call it with. A test of an argument without a `value` is reported as an error; use `value: "NULL"` to call it with NULL:
+To test a function, set the `value` of each argument to the SQL literal to call it with. A test of a function whose argument has no `value` fails, asking to set it; use `value: "NULL"` to call it with NULL:
 
 ```yaml
 customProperties:

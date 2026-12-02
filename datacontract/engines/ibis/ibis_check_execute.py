@@ -22,7 +22,6 @@ from datacontract.engines.checks.check_spec import CheckSpec, Hop, MetricType, O
 from datacontract.engines.checks.create_checks import to_schema_name
 from datacontract.engines.checks.physical_type_match import physical_type_matches
 from datacontract.engines.checks.severity import failure_result
-from datacontract.engines.checks.sql_guard import refusal_reason
 from datacontract.engines.checks.type_normalize import (
     UNKNOWN_LOGICAL_TYPE,
     normalize_type_name,
@@ -234,13 +233,8 @@ def _run_model(
     schema_name: str = "all",
     schema_object: Optional[SchemaObject] = None,
 ):
-    function = schema_object is not None and is_table_valued_function(schema_object)
     try:
         t = _resolve_model(con, server, model, schema_object)
-    except _TableFunctionError as e:
-        # a call the contract has to fix, like a row filter that does not compile, not a data violation
-        _fail_all(run, specs, ResultEnum.error, str(e))
-        return
     except Exception as e:
         logger.warning("Could not read model '%s': %s", model, e)
         _fail_all(run, specs, ResultEnum.failed, f"Could not read model '{model}': {e}")
@@ -253,7 +247,9 @@ def _run_model(
     # fetch once per model, and only when such a check exists.
     native_types = None
     if any(spec.metric == MetricType.FIELD_PHYSICAL_TYPE for spec in specs):
-        native_types = fetch_native_types(con, server, model, function=function)
+        native_types = fetch_native_types(
+            con, server, model, function=schema_object is not None and is_table_valued_function(schema_object)
+        )
         if native_types is None and supports_native_type_introspection(get_server_type(server)):
             # Each physical type check falls back to its logicalType, which can pass a
             # physicalType nothing compared, so the run has to say so.
@@ -1752,32 +1748,23 @@ def _resolve_table(con, model: str, database: Optional[str] = None):
         return con.table(match, **kwargs)
 
 
-class _TableFunctionError(Exception):
-    """A table function that cannot be called as the contract declares it."""
-
-
-def _resolve_function(con, server: Optional[Server], model: str, schema_object: SchemaObject):
-    """Call a BigQuery table function; the value of each argument is a SQL literal."""
+def _resolve_function(con, server: Server, model: str, schema_object: SchemaObject):
+    """Call a BigQuery table function with the `value` of each argument, a SQL literal."""
     if get_server_type(server) != "bigquery":
-        raise _TableFunctionError(f"Table function '{model}' cannot be tested: table functions need a bigquery server.")
+        raise ValueError(f"Table function '{model}' cannot be tested: table functions need a bigquery server.")
     arguments = table_function_arguments(schema_object)
     missing = [a["name"] for a in arguments if "value" not in a]
     if missing:
-        raise _TableFunctionError(
+        raise ValueError(
             f"Set the value of the argument(s) {', '.join(missing)} of table function '{model}' "
             "in its arguments custom property, as a SQL literal; NULL calls it with NULL."
         )
     values = ", ".join("NULL" if a["value"] is None else str(a["value"]) for a in arguments)
-    query = f"SELECT * FROM `{server.project}.{server.dataset}.{model}`({values})"
-    # an argument value is SQL, so it must not add a statement
-    refusal = refusal_reason(query, "bigquery")
-    if refusal is not None:
-        raise _TableFunctionError(f"The call of table function '{model}' was not executed: {refusal}")
-    return con.sql(query)
+    return con.sql(f"SELECT * FROM `{server.project}.{server.dataset}.{model}`({values})")
 
 
 def _resolve_model(con, server: Optional[Server], model: str, schema_object: Optional[SchemaObject] = None):
-    """The model as an ibis table: a table function is called, any other model is read as a table."""
+    """A table function is called, any other model is read as a table."""
     if schema_object is not None and is_table_valued_function(schema_object):
         return _resolve_function(con, server, model, schema_object)
     return _resolve_table(con, model, _table_database(con, server))

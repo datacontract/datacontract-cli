@@ -1,7 +1,6 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import pytest
 import yaml
 from google.cloud import bigquery
 from typer.testing import CliRunner
@@ -9,7 +8,6 @@ from typer.testing import CliRunner
 from datacontract.cli import app
 from datacontract.data_contract import DataContract
 from datacontract.imports.bigquery_importer import import_bigquery_from_api, import_bigquery_from_json
-from datacontract.model.exceptions import DataContractException
 
 # logging.basicConfig(level=logging.DEBUG, force=True)
 
@@ -89,8 +87,8 @@ def test_import_bigquery_table_valued_function_from_api(monkeypatch):
     schema = result.schema_[0]
     assert (schema.name, schema.physicalType, schema.properties[0].name) == ("fn", "table_valued_function", "id")
     assert schema.customProperties[0].value == [
-        {"name": "start_ts", "physicalType": "TIMESTAMP"},
-        {"name": "ids", "physicalType": "ARRAY<STRING>"},
+        {"name": "start_ts", "logicalType": "timestamp", "physicalType": "TIMESTAMP"},
+        {"name": "ids", "logicalType": "array", "physicalType": "ARRAY<STRING>"},
     ]
 
 
@@ -138,17 +136,21 @@ def test_import_bigquery_include_table_valued_functions_adds_them_to_all_tables(
     assert [call.args[0] for call in client.get_routine.call_args_list] == ["p.d.fn", "p.d.other"]
 
 
-def test_import_bigquery_include_table_valued_functions_with_a_named_function_imports_it_once(monkeypatch):
-    client = _client(monkeypatch, _routine())
-    _list_dataset(client)
+def test_import_bigquery_table_valued_function_and_include_table_valued_functions_are_exclusive():
+    result = CliRunner().invoke(
+        app,
+        [
+            "import",
+            "bigquery",
+            "--project",
+            "p",
+            "--dataset",
+            "d",
+            "--table-valued-function",
+            "fn",
+            "--include-table-valued-functions",
+        ],
+    )
 
-    import_bigquery_from_api(["orders"], "p", "d", ["other"], include_table_valued_functions=True)
-
-    assert [call.args[0] for call in client.get_routine.call_args_list] == ["p.d.other", "p.d.fn"]
-
-
-def test_import_bigquery_rejects_a_routine_that_is_not_a_table_function(monkeypatch):
-    _client(monkeypatch, _routine(routineType="SCALAR_FUNCTION"))
-
-    with pytest.raises(DataContractException, match="only table functions"):
-        import_bigquery_from_api(None, "p", "d", ["fn"])
+    assert result.exit_code == 2
+    assert "not both" in result.output

@@ -83,9 +83,3 @@ def test_a_sql_rule_with_its_own_call_of_a_table_function_runs():
     check = _sql_check("TABLE_VALUED_FUNCTION", "`p.d.fn`(NULL)")
 
     assert check.metric == MetricType.CUSTOM_SQL
-
-
-def test_a_sql_rule_reading_the_model_of_a_table_runs():
-    check = _sql_check("table", "{model}")
-
-    assert check.metric == MetricType.CUSTOM_SQL

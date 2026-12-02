@@ -1,4 +1,5 @@
 import json
+import logging
 
 from typer.testing import CliRunner
 
@@ -93,3 +94,12 @@ def test_exported_bigquery_table_valued_function_imports_to_the_same_schema(tmp_
     reimported = import_bigquery_from_json(str(exported))
 
     assert reimported.schema_ == odcs.schema_
+
+
+def test_exports_bigquery_table_valued_function_warns_to_replace_the_todo(caplog):
+    odcs = import_bigquery_from_json("fixtures/bigquery/import/multi_import_table_valued_function.json")
+
+    with caplog.at_level(logging.WARNING):
+        to_bigquery_schema(odcs.schema_[0], odcs.servers[0])
+
+    assert "Please replace the TODO definitionBody" in caplog.text

@@ -67,8 +67,10 @@ schema:
   - property: arguments
     value:
     - name: start_ts
+      logicalType: timestamp
       physicalType: TIMESTAMP
     - name: ids
+      logicalType: array
       physicalType: ARRAY<STRING>
     - name: anything
       physicalType: ANY TYPE

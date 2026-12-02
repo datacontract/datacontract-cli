@@ -293,7 +293,7 @@ def _to_schema_checks(
     checks: List[CheckSpec] = []
     server_type = get_server_type(server) if server is not None else None
     model = to_schema_name(schema_object, server_type)
-    function = is_table_valued_function(schema_object)
+    is_function = is_table_valued_function(schema_object)
     properties = schema_object.properties or []
     check_types = is_check_types(server)
     uses_raw_view = (
@@ -619,7 +619,7 @@ def _to_schema_checks(
 
         if prop.quality:
             checks.extend(
-                _quality_checks(model, field, prop.quality, server, variables, custom_quality_checks, path, function)
+                _quality_checks(model, field, prop.quality, server, variables, custom_quality_checks, path, is_function)
             )
 
         # A check the server cannot run is reported, not dropped.
@@ -684,7 +684,7 @@ def _to_schema_checks(
     if schema_object.quality:
         checks.extend(
             _quality_checks(
-                model, None, schema_object.quality, server, variables, custom_quality_checks, function=function
+                model, None, schema_object.quality, server, variables, custom_quality_checks, is_function=is_function
             )
         )
 
@@ -883,12 +883,12 @@ def _quality_checks(
     variables: Optional[Mapping[str, str]] = None,
     custom_quality_checks: Optional[CustomQualityChecks] = None,
     path: tuple[str | Hop, ...] = (),
-    function: bool = False,
+    is_function: bool = False,
 ) -> List[CheckSpec]:
     checks: List[CheckSpec] = []
     for count, quality in enumerate(quality_list):
         rule_checks = _quality_rule_checks(
-            model, field, quality, count, server, variables, custom_quality_checks, path, function
+            model, field, quality, count, server, variables, custom_quality_checks, path, is_function
         )
         # Every check keeps a link back to the rule that declared it, so that
         # `test --quality-id` / `test --tag` can select it.
@@ -981,17 +981,6 @@ def _array_item_reason(path: tuple[str | Hop, ...]) -> str:
     )
 
 
-_FUNCTION_QUERY_REASON = (
-    "The query reads the model through a placeholder, which for a table function is its name, "
-    "not the rows it returns, so the rule is not executed."
-)
-
-
-def _reads_the_model(query: Optional[str]) -> bool:
-    """True when the query has a `{model}`, `{table}` or `{object}` placeholder."""
-    return bool(query and placeholder_pattern(("model", "table", "object")).search(query))
-
-
 def _quality_rule_checks(
     model: str,
     field: Optional[str],
@@ -1001,7 +990,7 @@ def _quality_rule_checks(
     variables: Optional[Mapping[str, str]] = None,
     custom_quality_checks: Optional[CustomQualityChecks] = None,
     path: tuple[str | Hop, ...] = (),
-    function: bool = False,
+    is_function: bool = False,
 ) -> List[CheckSpec]:
     """The checks of a single ODCS quality rule (``count`` is its index in the list)."""
     if quality.type == "custom" and quality.engine == "soda" and quality.implementation:
@@ -1039,8 +1028,6 @@ def _quality_rule_checks(
             return _unexecuted_check(
                 check_key, check_type, model, field, quality, e.reason, "error", e.name, e.dimension, e.warnings
             )
-        if function and _reads_the_model(instance.query):
-            return _unexecuted_check(check_key, check_type, model, field, quality, _FUNCTION_QUERY_REASON)
         rule = instance.quality
         refusal = refusal_reason(query, dialect)
         if refusal is not None:
@@ -1097,8 +1084,9 @@ def _quality_rule_checks(
                     preset_reason=_array_item_reason(path),
                 )
             ]
-        if function and _reads_the_model(quality.query):
-            return _unexecuted_check(check_key, check_type, model, field, quality, _FUNCTION_QUERY_REASON)
+        if is_function and placeholder_pattern(("model", "table", "object")).search(quality.query or ""):
+            reason = "The query reads the model, which for a table function is its name, not the rows it returns."
+            return _unexecuted_check(check_key, check_type, model, field, quality, reason)
         threshold = to_threshold(quality)
         query = prepare_query(quality.query, model, path, server)
         if query is None:

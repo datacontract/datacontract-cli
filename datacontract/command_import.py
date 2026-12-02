@@ -235,6 +235,8 @@ def import_bigquery(
 ):
     """Import a data contract from BigQuery."""
     enable_debug_logging(debug)
+    if table_valued_function and include_table_valued_functions:
+        raise typer.BadParameter("Use either --table-valued-function or --include-table-valued-functions, not both.")
     result = DataContract.import_from_source(
         config=cli_config(),
         format="bigquery",

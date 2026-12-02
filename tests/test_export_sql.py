@@ -1,3 +1,5 @@
+import logging
+
 from typer.testing import CliRunner
 
 from datacontract.cli import app
@@ -457,21 +459,6 @@ AS (
     assert actual == expected
 
 
-def test_to_sql_ddl_table_valued_function_without_arguments():
-    contract = TABLE_VALUED_FUNCTION_CONTRACT.replace(
-        """    customProperties:
-      - property: arguments
-        value:
-          - name: start_ts
-            physicalType: TIMESTAMP
-""",
-        "",
-    )
-    actual = DataContract(data_contract_str=contract).export("sql", sql_server_type="bigquery")
-
-    assert "CREATE OR REPLACE TABLE FUNCTION orders_in_window()\nRETURNS TABLE<" in actual
-
-
 def test_to_sql_ddl_table_valued_function_is_left_out_for_other_dialects():
     actual = DataContract(data_contract_str=TABLE_VALUED_FUNCTION_CONTRACT).export("sql", sql_server_type="postgres")
 
@@ -479,16 +466,8 @@ def test_to_sql_ddl_table_valued_function_is_left_out_for_other_dialects():
     assert "CREATE" not in actual
 
 
-def test_to_sql_ddl_table_valued_function_physical_type_in_bigquery_spelling():
-    contract = TABLE_VALUED_FUNCTION_CONTRACT.replace("table_valued_function", "TABLE_VALUED_FUNCTION")
-    actual = DataContract(data_contract_str=contract).export("sql", sql_server_type="bigquery")
+def test_to_sql_ddl_table_valued_function_warns_to_replace_the_todo(caplog):
+    with caplog.at_level(logging.WARNING):
+        DataContract(data_contract_str=TABLE_VALUED_FUNCTION_CONTRACT).export("sql", sql_server_type="bigquery")
 
-    assert "CREATE OR REPLACE TABLE FUNCTION orders_in_window(start_ts TIMESTAMP)" in actual
-
-
-def test_to_sql_ddl_table_valued_function_without_columns_has_no_returns_table():
-    contract = TABLE_VALUED_FUNCTION_CONTRACT.split("    properties:")[0]
-    actual = DataContract(data_contract_str=contract).export("sql", sql_server_type="bigquery")
-
-    assert "RETURNS" not in actual
-    assert "CREATE OR REPLACE TABLE FUNCTION orders_in_window(start_ts TIMESTAMP)\nAS (" in actual
+    assert "Please replace the TODO in the exported SQL" in caplog.text

@@ -1,4 +1,5 @@
 import json
+import logging
 from typing import Dict, List
 
 from open_data_contract_standard.model import SchemaObject, SchemaProperty, Server
@@ -7,6 +8,8 @@ from sqlglot import exp
 from datacontract.export.exporter import Exporter, _check_schema_name_for_export
 from datacontract.export.sql_type_converter import convert_to_sql_type, map_type_to_bigquery
 from datacontract.model.odcs import BIGQUERY_TABLE_VALUED_FUNCTION, is_table_valued_function, table_function_arguments
+
+logger = logging.getLogger(__name__)
 
 
 class BigQueryExporter(Exporter):
@@ -51,7 +54,12 @@ def to_bigquery_schema(schema_object: SchemaObject, server: Server) -> dict:
 
 
 def to_bigquery_routine(schema_object: SchemaObject, server: Server) -> dict:
-    """A table function as a BigQuery routine resource, with a TODO as its body, which the routines API requires."""
+    """A table function as a routine resource, with a TODO as its body (the routines API requires one)."""
+    logger.warning(
+        "Schema '%s' is a table function, whose body is not in the data contract. "
+        "Please replace the TODO definitionBody in the exported JSON.",
+        schema_object.name,
+    )
     arguments = []
     for argument in table_function_arguments(schema_object):
         if argument["physicalType"].upper() == "ANY TYPE":
@@ -86,7 +94,7 @@ def to_bigquery_routine(schema_object: SchemaObject, server: Server) -> dict:
 
 
 def to_standard_sql_data_type(sql_type: str) -> dict:
-    """A BigQuery type as SQL, e.g. `ARRAY<STRING>`, as a `StandardSqlDataType`."""
+    """A type like `ARRAY<STRING>` as a `StandardSqlDataType`."""
     return _standard_sql_data_type(exp.DataType.build(sql_type, dialect="bigquery"))
 
 
@@ -96,7 +104,7 @@ def _standard_sql_data_type(data_type: exp.DataType) -> dict:
     if data_type.this == exp.DataType.Type.STRUCT:
         fields = [{"name": f.name, "type": _standard_sql_data_type(f.args["kind"])} for f in data_type.expressions]
         return {"typeKind": "STRUCT", "structType": {"fields": fields}}
-    # a type kind has no parameters, e.g. NUMERIC(10, 2) is NUMERIC
+    # a typeKind is only the name, so NUMERIC(10, 2) becomes NUMERIC
     return {"typeKind": exp.DataType(this=data_type.this).sql(dialect="bigquery")}
 
 

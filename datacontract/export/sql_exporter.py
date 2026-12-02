@@ -200,9 +200,14 @@ def _to_sql_table(
 
 
 def _to_sql_table_valued_function(model_name: str, model: SchemaObject, server_type: str) -> str:
-    """A draft: the arguments and columns are known, the body is a TODO. Only BigQuery has table functions."""
+    """A draft with a TODO as the body. Only BigQuery has table functions."""
     if server_type != "bigquery":
         return f"-- {model_name} is a BigQuery table function and is not exported for {server_type}\n"
+    logger.warning(
+        "Schema '%s' is a table function, whose body is not in the data contract. "
+        "Please replace the TODO in the exported SQL.",
+        model_name,
+    )
     arguments = ", ".join(f"{a['name']} {a['physicalType']}" for a in table_function_arguments(model))
     columns = ", ".join(
         f"{p.physicalName or p.name} {convert_to_sql_type(p, server_type)}" for p in model.properties or []
