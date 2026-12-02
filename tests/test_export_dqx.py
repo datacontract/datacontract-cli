@@ -210,3 +210,43 @@ def test_extract_none_from_datacontract_without_quality():
     expected_rules = []
 
     assert yaml.safe_load(actual) == expected_rules
+
+
+def test_to_dqx_skips_non_dqx_quality_rules():
+    data_contract_str = """
+apiVersion: v3.1.0
+kind: DataContract
+id: orders
+version: 1.0.0
+status: active
+schema:
+  - name: orders
+    quality:
+      - metric: rowCount
+        mustBeGreaterThan: 100000
+      - type: sql
+        query: SELECT COUNT(*) FROM orders
+        mustBeGreaterThan: 0
+    properties:
+      - name: order_status
+        logicalType: string
+        quality:
+          - type: library
+            metric: invalidValues
+            arguments:
+              validValues: [pending, shipped]
+            mustBe: 0
+          - type: text
+            description: Status values are documented in the order handbook.
+          - type: custom
+            engine: dqx
+            implementation:
+              criticality: error
+              check:
+                function: is_not_null
+"""
+    actual = DataContract(data_contract_str=data_contract_str).export("dqx")
+
+    assert yaml.safe_load(actual) == [
+        {"criticality": "error", "check": {"function": "is_not_null", "arguments": {"column": "order_status"}}}
+    ]

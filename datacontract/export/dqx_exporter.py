@@ -75,6 +75,11 @@ def process_quality_rule(rule: DataQuality, column_name: str) -> Dict[str, Any]:
     return implementation
 
 
+def dqx_rules(quality: List[DataQuality] | None) -> List[DataQuality]:
+    """Returns the quality rules that hold a DQX check, skipping all other rules (library metrics, SQL, text)."""
+    return [rule for rule in quality or [] if rule.engine == "dqx" and isinstance(rule.implementation, dict)]
+
+
 def extract_quality_rules(
     data: Union[SchemaObject, SchemaProperty, DataQuality], column_path: str = ""
 ) -> List[Dict[str, Any]]:
@@ -104,14 +109,12 @@ def extract_quality_rules(
                     quality_rules.extend(extract_quality_rules_from_property(prop, current_path))
                 else:
                     # Process quality rules at leaf properties
-                    if prop.quality:
-                        for rule in prop.quality:
-                            quality_rules.append(process_quality_rule(rule, current_path))
+                    for rule in dqx_rules(prop.quality):
+                        quality_rules.append(process_quality_rule(rule, current_path))
 
         # Process any quality rules attached directly to the schema
-        if data.quality:
-            for rule in data.quality:
-                quality_rules.append(process_quality_rule(rule, column_path))
+        for rule in dqx_rules(data.quality):
+            quality_rules.append(process_quality_rule(rule, column_path))
 
     return quality_rules
 
@@ -139,14 +142,12 @@ def extract_quality_rules_from_property(prop: SchemaProperty, column_path: str) 
                 quality_rules.extend(extract_quality_rules_from_property(nested_prop, nested_path))
             else:
                 # Process quality rules at leaf properties
-                if nested_prop.quality:
-                    for rule in nested_prop.quality:
-                        quality_rules.append(process_quality_rule(rule, nested_path))
+                for rule in dqx_rules(nested_prop.quality):
+                    quality_rules.append(process_quality_rule(rule, nested_path))
 
     # Process quality rules at this property level
-    if prop.quality:
-        for rule in prop.quality:
-            quality_rules.append(process_quality_rule(rule, column_path))
+    for rule in dqx_rules(prop.quality):
+        quality_rules.append(process_quality_rule(rule, column_path))
 
     return quality_rules
 
