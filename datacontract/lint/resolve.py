@@ -826,6 +826,8 @@ def _resolve_data_contract_from_str(
                 schema_location,
                 schema_version=schema_version,
                 custom_schema=custom_schema,
+                config=config,
+                configured_host_only=configured_host_only,
             )
         except DataContractValidationErrors as e:
             errors.extend(e.errors)
@@ -968,10 +970,14 @@ def _validate_json_schema(
     schema_location: str | Path = None,
     schema_version: str | None = None,
     custom_schema: bool = False,
+    config: "Config | None" = None,
+    configured_host_only: bool = False,
 ) -> list[DataContractException]:
     """Raise the schema violations, and return as warnings the fields the ODCS model drops."""
     logger.debug(f"Linting data contract with schema at {schema_location}")
-    schema = fetch_schema(schema_location)
+    # An untrusted caller (the API server) names the schema URL, so the server's API key must not fetch it: the
+    # validation errors would hand the caller pieces of whatever platform document that URL returns.
+    schema = fetch_schema(schema_location, config, send_api_key=not configured_host_only)
     if not custom_schema:
         # unevaluatedProperties slows jsonschema down exponentially with nesting; _ignored_fields covers it.
         schema = json.loads(

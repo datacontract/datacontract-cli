@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract import odata` writes `entitySet` or `singleton` as the schema `physicalType` instead of the custom properties `odataMetadataUrl` and `odataEntitySet` (#1842 @jahlen)
 
 ### Fixed
+- `datacontract lint --json-schema <url>` fails when the URL does not answer with the schema instead of passing every data contract, and reads a schema from Entropy Data with `ENTROPY_DATA_API_KEY`
 - `datacontract export dqx` skips quality rules it cannot export with a warning instead of failing with `'NoneType' object is not subscriptable`
 - `datacontract export dqx` passes the property to `sql_expression` and other multi-column checks as `columns`
 - `datacontract export dqx` reads DQX checks written as a YAML string, and gives each property its own column when properties share a check through a YAML anchor

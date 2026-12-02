@@ -480,10 +480,23 @@ def test_a_relative_path_is_rejected():
 def test_an_http_url_is_still_accepted():
     """Only the filesystem fallback is closed; URLs keep working."""
     with patch("datacontract.lint.schema.requests.get") as get:
+        get.return_value.status_code = 200
         get.return_value.json.return_value = {"type": "object"}
         response = _lint_with_schema("https://example.com/schema.json")
 
     assert response.status_code == 200
+
+
+@responses.activate
+def test_the_server_api_key_does_not_fetch_a_schema_url(monkeypatch):
+    """The caller names the URL; its validation errors would reveal what the platform returns for the server's key."""
+    monkeypatch.setenv("ENTROPY_DATA_API_KEY", "server-key")
+    schema_url = "https://api.entropy-data.com/api/schemas/odcs-custom.schema.json"
+    responses.get(schema_url, status=403, json={"title": "Forbidden", "status": 403})
+    with open("fixtures/lint/valid.odcs.yaml") as f:
+        client.post(url="/lint", params={"schema": schema_url}, json=f.read())
+
+    assert "x-api-key" not in responses.calls[0].request.headers
 
 
 def test_config_headers_resolve_to_a_config_case_insensitively():
