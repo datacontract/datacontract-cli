@@ -1,8 +1,15 @@
 import ibis
+import pytest
 from open_data_contract_standard.model import CustomProperty, SchemaObject, Server
 
 from datacontract.engines.checks.check_spec import CheckSpec, Hop, MetricType
-from datacontract.engines.ibis.ibis_check_execute import _resolve_function, _run_present
+from datacontract.engines.ibis.ibis_check_execute import (
+    _resolve_function,
+    _resolve_model,
+    _run_model,
+    _run_present,
+    _TableFunctionError,
+)
 from datacontract.model.run import Check, ResultEnum, Run
 
 
@@ -192,30 +199,74 @@ def test_a_field_without_steps_is_the_name_of_one_column():
     assert spec.path == ("Rate.x",)
 
 
-def test_resolve_function_calls_the_function_with_the_argument_values():
-    class _SqlConnection:
-        def sql(self, query):
-            return query
+class _SqlConnection:
+    def sql(self, query):
+        return query
 
-    server = Server(server="bigquery", type="bigquery", project="p", dataset="d")
-    arguments = [{"name": "start_ts", "physicalType": "TIMESTAMP", "value": "TIMESTAMP '2024-01-01'"}, {"name": "ids"}]
-    schema_object = SchemaObject(
+
+_SERVER = Server(server="bigquery", type="bigquery", project="p", dataset="d")
+
+
+def _function(*arguments, physical_type="table_valued_function"):
+    return SchemaObject(
         name="fn",
-        physicalType="table_valued_function",
-        customProperties=[CustomProperty(property="arguments", value=arguments)],
+        physicalType=physical_type,
+        customProperties=[CustomProperty(property="arguments", value=list(arguments))],
     )
 
-    assert _resolve_function(_SqlConnection(), server, "fn", schema_object) == (
-        "SELECT * FROM `p.d.fn`(TIMESTAMP '2024-01-01', NULL)"
+
+def test_resolve_function_calls_the_function_with_the_argument_values():
+    schema_object = _function(
+        {"name": "start_ts", "physicalType": "TIMESTAMP", "value": "TIMESTAMP '2024-01-01'"},
+        {"name": "ids", "physicalType": "ARRAY<STRING>", "value": None},
+        {"name": "n", "physicalType": "INT64", "value": 5},
+    )
+
+    assert _resolve_function(_SqlConnection(), _SERVER, "fn", schema_object) == (
+        "SELECT * FROM `p.d.fn`(TIMESTAMP '2024-01-01', NULL, 5)"
     )
 
 
 def test_resolve_function_without_arguments_calls_the_function_with_empty_parentheses():
-    class _SqlConnection:
-        def sql(self, query):
-            return query
+    assert _resolve_function(_SqlConnection(), _SERVER, "fn", _function()) == "SELECT * FROM `p.d.fn`()"
 
-    server = Server(server="bigquery", type="bigquery", project="p", dataset="d")
-    schema_object = SchemaObject(name="fn", physicalType="table_valued_function")
 
-    assert _resolve_function(_SqlConnection(), server, "fn", schema_object) == "SELECT * FROM `p.d.fn`()"
+def test_resolve_function_without_a_value_asks_to_set_it():
+    schema_object = _function({"name": "start_ts", "physicalType": "TIMESTAMP"}, {"name": "n", "value": 1})
+
+    with pytest.raises(_TableFunctionError, match="start_ts"):
+        _resolve_function(_SqlConnection(), _SERVER, "fn", schema_object)
+
+
+def test_resolve_function_refuses_a_value_that_adds_a_statement():
+    schema_object = _function({"name": "n", "value": "1); DROP TABLE orders; SELECT * FROM t WHERE (1"})
+
+    with pytest.raises(_TableFunctionError, match="not executed"):
+        _resolve_function(_SqlConnection(), _SERVER, "fn", schema_object)
+
+
+def test_resolve_function_is_only_for_bigquery():
+    clickhouse = Server(server="clickhouse", type="clickhouse", database="d")
+
+    with pytest.raises(_TableFunctionError, match="bigquery"):
+        _resolve_function(_SqlConnection(), clickhouse, "fn", _function())
+
+
+def test_resolve_model_reads_the_physical_type_in_any_case():
+    schema_object = _function(physical_type="TABLE_VALUED_FUNCTION")
+
+    assert _resolve_model(_SqlConnection(), _SERVER, "fn", schema_object) == "SELECT * FROM `p.d.fn`()"
+
+
+def test_a_table_function_that_cannot_be_called_is_an_error_of_all_its_checks():
+    run = Run.create_run()
+    run.checks = [Check(type="row_count", key="fn__row_count")]
+    spec = CheckSpec(
+        key="fn__row_count", category="schema", type="row_count", name="rows", model="fn", metric=MetricType.ROW_COUNT
+    )
+    schema_object = _function({"name": "start_ts", "physicalType": "TIMESTAMP"})
+
+    _run_model(run, _SqlConnection(), "fn", [spec], server=_SERVER, schema_object=schema_object)
+
+    assert run.checks[0].result == ResultEnum.error
+    assert "start_ts" in run.checks[0].reason

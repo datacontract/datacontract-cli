@@ -69,7 +69,9 @@ schema:
     - name: start_ts
       physicalType: TIMESTAMP
     - name: ids
-      physicalType: ARRAY
+      physicalType: ARRAY<STRING>
+    - name: anything
+      physicalType: ANY TYPE
   logicalType: object
   physicalName: BQ_Table_Function
   properties:
@@ -79,3 +81,22 @@ schema:
   - name: created
     physicalType: TIMESTAMP
     logicalType: timestamp
+  - name: tags
+    logicalType: array
+    items:
+      name: items
+      physicalType: STRING
+      logicalType: string
+  - name: address
+    physicalType: STRUCT
+    logicalType: object
+    properties:
+    - name: city
+      physicalType: STRING
+      logicalType: string
+    - name: zip_codes
+      logicalType: array
+      items:
+        name: items
+        physicalType: INT64
+        logicalType: integer

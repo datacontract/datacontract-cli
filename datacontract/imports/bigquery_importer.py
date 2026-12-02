@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import List
+from typing import List, Optional
 
 from open_data_contract_standard.model import CustomProperty, OpenDataContractStandard, SchemaProperty
 
@@ -25,6 +25,7 @@ class BigQueryImporter(Importer):
                 import_args.get("bigquery_project"),
                 import_args.get("bigquery_dataset"),
                 import_args.get("bigquery_table_valued_function"),
+                import_args.get("bigquery_include_table_valued_functions", False),
             )
 
 
@@ -48,6 +49,7 @@ def import_bigquery_from_api(
     bigquery_project: str,
     bigquery_dataset: str,
     bigquery_table_valued_functions: List[str] = None,
+    include_table_valued_functions: bool = False,
 ) -> OpenDataContractStandard:
     try:
         from google.cloud import bigquery
@@ -96,20 +98,17 @@ def import_bigquery_from_api(
         schema_obj = convert_bigquery_table_to_schema(api_table.to_api_repr())
         odcs.schema_.append(schema_obj)
 
-    for function in bigquery_table_valued_functions or []:
+    functions = list(bigquery_table_valued_functions or [])
+    if include_table_valued_functions:
+        functions += [
+            name for name in fetch_table_valued_function_names(client, bigquery_dataset) if name not in functions
+        ]
+
+    for function in functions:
         routine = client.get_routine("{}.{}.{}".format(bigquery_project, bigquery_dataset, function)).to_api_repr()
-        columns = routine.get("returnTableType", {}).get("columns", [])
-        odcs.schema_.append(
-            convert_bigquery_table_to_schema(
-                {
-                    "tableReference": {"tableId": function},
-                    "description": routine.get("description"),
-                    "type": BIGQUERY_TABLE_VALUED_FUNCTION,
-                    "arguments": routine.get("arguments", []),
-                    "schema": {"fields": [{"name": c["name"], "type": c["type"]["typeKind"]} for c in columns]},
-                }
-            )
-        )
+        # `RETURNS TABLE` is optional; without it BigQuery infers the columns, which a dry run reports
+        fields = None if routine.get("returnTableType", {}).get("columns") else dry_run_fields(client, routine)
+        odcs.schema_.append(convert_bigquery_routine_to_schema(routine, fields))
 
     return odcs
 
@@ -123,6 +122,33 @@ def fetch_table_names(client, dataset: str) -> List[str]:
     return table_names
 
 
+def fetch_table_valued_function_names(client, dataset: str) -> List[str]:
+    return [
+        routine.routine_id
+        for routine in client.list_routines(dataset)
+        if routine.type_ == BIGQUERY_TABLE_VALUED_FUNCTION
+    ]
+
+
+def dry_run_fields(client, routine: dict) -> Optional[List[dict]]:
+    """The columns of a table function without `RETURNS TABLE`, as the fields of a dry run of a call with NULLs."""
+    from google.cloud import bigquery
+
+    reference = routine["routineReference"]
+    types = [argument_type_string(a) for a in routine.get("arguments", [])]
+    logger = logging.getLogger(__name__)
+    if "ANY TYPE" in types:
+        logger.warning(
+            "Table function %s has no RETURNS TABLE and an ANY TYPE argument, so its columns can't be inferred.",
+            reference["routineId"],
+        )
+        return None
+    values = ", ".join(f"CAST(NULL AS {t})" for t in types)
+    query = f"SELECT * FROM `{reference['projectId']}.{reference['datasetId']}.{reference['routineId']}`({values})"
+    job = client.query(query, job_config=bigquery.QueryJobConfig(dry_run=True))
+    return [field.to_api_repr() for field in job.schema]
+
+
 def create_bigquery_servers(project: str, dataset: str) -> list:
     """Create a testable BigQuery server entry, so `datacontract test` works right after the import."""
     if not project or not dataset:
@@ -131,8 +157,13 @@ def create_bigquery_servers(project: str, dataset: str) -> list:
 
 
 def convert_bigquery_schema(bigquery_schema: dict) -> OpenDataContractStandard:
-    """Convert a BigQuery schema to ODCS format."""
+    """Convert a BigQuery table or table function (routine) to ODCS format."""
     odcs = create_odcs()
+    if "routineReference" in bigquery_schema:
+        reference = bigquery_schema["routineReference"]
+        odcs.servers = create_bigquery_servers(reference.get("projectId"), reference.get("datasetId"))
+        odcs.schema_ = [convert_bigquery_routine_to_schema(bigquery_schema)]
+        return odcs
     table_reference = bigquery_schema.get("tableReference", {})
     odcs.servers = create_bigquery_servers(table_reference.get("projectId"), table_reference.get("datasetId"))
     odcs.schema_ = [convert_bigquery_table_to_schema(bigquery_schema)]
@@ -158,14 +189,72 @@ def convert_bigquery_table_to_schema(bigquery_schema: dict):
     if title:
         schema_obj.businessName = title
 
-    if "arguments" in bigquery_schema:
-        arguments = [
-            {"name": a["name"], "physicalType": a.get("dataType", {}).get("typeKind", "ANY TYPE")}
-            for a in bigquery_schema["arguments"]
-        ]
-        schema_obj.customProperties = [CustomProperty(property=ARGUMENTS_PROPERTY, value=arguments)]
-
     return schema_obj
+
+
+def convert_bigquery_routine_to_schema(routine: dict, fields: Optional[List[dict]] = None):
+    """Convert a BigQuery table function (a routine resource) to an ODCS SchemaObject.
+
+    `fields` are the columns when the routine does not list them (see `dry_run_fields`).
+    """
+    routine_type = routine.get("routineType")
+    routine_id = routine.get("routineReference", {}).get("routineId", "unknown")
+    if routine_type != BIGQUERY_TABLE_VALUED_FUNCTION:
+        raise DataContractException(
+            type="schema",
+            result="failed",
+            name="Import bigquery routine",
+            reason=f"Routine {routine_id} is a {routine_type}, only table functions can be imported.",
+            engine="datacontract-cli",
+        )
+    if fields is None:
+        fields = [
+            type_to_table_field(column["name"], column["type"])
+            for column in routine.get("returnTableType", {}).get("columns", [])
+        ]
+
+    schema_obj = create_schema_object(
+        name=routine_id,
+        physical_type=TABLE_VALUED_FUNCTION,
+        description=routine.get("description"),
+        properties=import_table_fields(fields),
+    )
+    arguments = [{"name": a["name"], "physicalType": argument_type_string(a)} for a in routine.get("arguments", [])]
+    schema_obj.customProperties = [CustomProperty(property=ARGUMENTS_PROPERTY, value=arguments)]
+    return schema_obj
+
+
+def argument_type_string(argument: dict) -> str:
+    """The type of a routine argument as SQL, e.g. `ARRAY<STRING>`; `ANY TYPE` for a templated argument."""
+    if argument.get("argumentKind") == "ANY_TYPE" or "dataType" not in argument:
+        return "ANY TYPE"
+    return type_to_string(argument["dataType"])
+
+
+def type_to_string(data_type: dict) -> str:
+    """A BigQuery `StandardSqlDataType` as SQL, e.g. `STRUCT<a INT64, b ARRAY<STRING>>`."""
+    kind = data_type["typeKind"]
+    if kind == "ARRAY":
+        return f"ARRAY<{type_to_string(data_type['arrayElementType'])}>"
+    if kind == "STRUCT":
+        fields = ", ".join(f"{f['name']} {type_to_string(f['type'])}" for f in data_type["structType"]["fields"])
+        return f"STRUCT<{fields}>"
+    if kind == "RANGE":
+        return f"RANGE<{type_to_string(data_type['rangeElementType'])}>"
+    return kind
+
+
+def type_to_table_field(name: str, data_type: dict) -> dict:
+    """A BigQuery `StandardSqlDataType` as the field of a table schema, which `import_table_fields` reads."""
+    kind = data_type["typeKind"]
+    if kind == "ARRAY":
+        return {**type_to_table_field(name, data_type["arrayElementType"]), "mode": "REPEATED"}
+    field = {"name": name, "type": kind, "mode": "NULLABLE"}
+    if kind == "STRUCT":
+        field["fields"] = [type_to_table_field(f["name"], f["type"]) for f in data_type["structType"]["fields"]]
+    elif kind == "RANGE":
+        field["rangeElementType"] = {"type": data_type["rangeElementType"]["typeKind"]}
+    return field
 
 
 def import_table_fields(table_fields) -> List[SchemaProperty]:
@@ -327,8 +416,6 @@ def map_type_from_bigquery(bigquery_type_str: str) -> str:
 
 def map_bigquery_type(bigquery_type: str) -> str:
     """Map BigQuery table type to ODCS physical type."""
-    if bigquery_type == BIGQUERY_TABLE_VALUED_FUNCTION:
-        return TABLE_VALUED_FUNCTION
     if bigquery_type in ("TABLE", "EXTERNAL", "SNAPSHOT"):
         return "table"
     elif bigquery_type in ("VIEW", "MATERIALIZED_VIEW"):

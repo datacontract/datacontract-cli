@@ -2,10 +2,11 @@ import json
 from typing import Dict, List
 
 from open_data_contract_standard.model import SchemaObject, SchemaProperty, Server
+from sqlglot import exp
 
 from datacontract.export.exporter import Exporter, _check_schema_name_for_export
-from datacontract.export.sql_type_converter import map_type_to_bigquery
-from datacontract.model.odcs import BIGQUERY_TABLE_VALUED_FUNCTION, TABLE_VALUED_FUNCTION, table_function_arguments
+from datacontract.export.sql_type_converter import convert_to_sql_type, map_type_to_bigquery
+from datacontract.model.odcs import BIGQUERY_TABLE_VALUED_FUNCTION, is_table_valued_function, table_function_arguments
 
 
 class BigQueryExporter(Exporter):
@@ -35,7 +36,9 @@ def to_bigquery_json(schema_name: str, schema_object: SchemaObject, server: Serv
 
 
 def to_bigquery_schema(schema_object: SchemaObject, server: Server) -> dict:
-    bigquery_schema = {
+    if is_table_valued_function(schema_object):
+        return to_bigquery_routine(schema_object, server)
+    return {
         "kind": "bigquery#table",
         "tableReference": {
             "datasetId": server.dataset,
@@ -45,13 +48,56 @@ def to_bigquery_schema(schema_object: SchemaObject, server: Server) -> dict:
         "description": schema_object.description,
         "schema": {"fields": to_bigquery_fields_array(schema_object.properties or [])},
     }
-    if schema_object.physicalType == TABLE_VALUED_FUNCTION:
-        bigquery_schema["type"] = BIGQUERY_TABLE_VALUED_FUNCTION
-        bigquery_schema["arguments"] = [
-            {"name": a["name"], "dataType": {"typeKind": a["physicalType"]}}
-            for a in table_function_arguments(schema_object)
-        ]
-    return bigquery_schema
+
+
+def to_bigquery_routine(schema_object: SchemaObject, server: Server) -> dict:
+    """A table function as a BigQuery routine resource, with a TODO as its body, which the routines API requires."""
+    arguments = []
+    for argument in table_function_arguments(schema_object):
+        if argument["physicalType"].upper() == "ANY TYPE":
+            arguments.append({"name": argument["name"], "argumentKind": "ANY_TYPE"})
+        else:
+            arguments.append(
+                {"name": argument["name"], "dataType": to_standard_sql_data_type(argument["physicalType"])}
+            )
+    routine = {
+        "routineReference": {
+            "projectId": server.project,
+            "datasetId": server.dataset,
+            "routineId": schema_object.physicalName or schema_object.name,
+        },
+        "routineType": BIGQUERY_TABLE_VALUED_FUNCTION,
+        "language": "SQL",
+        "description": schema_object.description,
+        "arguments": arguments,
+        "definitionBody": "<TODO: function body>",
+    }
+    if schema_object.properties:
+        routine["returnTableType"] = {
+            "columns": [
+                {
+                    "name": p.physicalName or p.name,
+                    "type": to_standard_sql_data_type(convert_to_sql_type(p, "bigquery")),
+                }
+                for p in schema_object.properties
+            ]
+        }
+    return routine
+
+
+def to_standard_sql_data_type(sql_type: str) -> dict:
+    """A BigQuery type as SQL, e.g. `ARRAY<STRING>`, as a `StandardSqlDataType`."""
+    return _standard_sql_data_type(exp.DataType.build(sql_type, dialect="bigquery"))
+
+
+def _standard_sql_data_type(data_type: exp.DataType) -> dict:
+    if data_type.this == exp.DataType.Type.ARRAY:
+        return {"typeKind": "ARRAY", "arrayElementType": _standard_sql_data_type(data_type.expressions[0])}
+    if data_type.this == exp.DataType.Type.STRUCT:
+        fields = [{"name": f.name, "type": _standard_sql_data_type(f.args["kind"])} for f in data_type.expressions]
+        return {"typeKind": "STRUCT", "structType": {"fields": fields}}
+    # a type kind has no parameters, e.g. NUMERIC(10, 2) is NUMERIC
+    return {"typeKind": exp.DataType(this=data_type.this).sql(dialect="bigquery")}
 
 
 def to_bigquery_fields_array(properties: List[SchemaProperty]) -> List[Dict]:

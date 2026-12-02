@@ -20,7 +20,7 @@ datacontract import bigquery \
 
 Repeat `--table` for multiple tables, or omit it to import every table in the dataset. Authentication uses Application Default Credentials (`gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS`).
 
-Table functions are imported with `--table-valued-function` (repeatable):
+Table functions are imported with `--table-valued-function` (repeatable), or all at once with `--include-table-valued-functions`:
 
 ```bash
 datacontract import bigquery \
@@ -30,7 +30,20 @@ datacontract import bigquery \
   --output datacontract.yaml
 ```
 
-The schema gets `physicalType: table_valued_function`, with the columns declared in the function's `RETURNS TABLE` and its arguments (`name`, `physicalType`) in the `arguments` custom property.
+Without `--table` and `--table-valued-function`, all tables of the dataset are imported. `--include-table-valued-functions` adds every table function of the dataset to what is selected. With only `--table-valued-function`, just the named functions are imported.
+
+The schema gets `physicalType: table_valued_function`, with the columns of the function and its arguments (`name`, `physicalType`, e.g. `ARRAY<STRING>`) in the `arguments` custom property. If the function has no `RETURNS TABLE`, the columns are inferred with a dry run of a call with NULL arguments, which a function with an `ANY TYPE` argument does not allow.
+
+To test a function, set the `value` of each argument to the SQL literal to call it with. A test of an argument without a `value` is reported as an error; use `value: "NULL"` to call it with NULL:
+
+```yaml
+customProperties:
+  - property: arguments
+    value:
+      - name: start_ts
+        physicalType: TIMESTAMP
+        value: "TIMESTAMP '2024-01-01'"
+```
 
 The generated contract includes a ready-to-test `servers` block, so you can run `datacontract test datacontract.yaml` immediately afterwards — see the **[BigQuery connection guide](../testing/bigquery.md)** for the full 5-minute walkthrough and troubleshooting.
 

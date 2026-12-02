@@ -1,39 +1,12 @@
 {
-  "creationTime": "1715608399201",
-  "description": "This is a test table",
-  "etag": "vv0Ksh3XakMcCTFmhM0FOA==",
-  "expirationTime": "1720792399201",
-  "id": "bigquery-test-423213:test_dataset.BQ Example Table",
-  "kind": "bigquery#table",
-  "lastModifiedTime": "1715610311747",
-  "location": "europe-west3",
-  "numActiveLogicalBytes": "0",
-  "numBytes": "0",
-  "numLongTermBytes": "0",
-  "numLongTermLogicalBytes": "0",
-  "numRows": "0",
-  "numTotalLogicalBytes": "0",
-  "schema": {
-    "fields": [
-      {
-        "mode": "NULLABLE",
-        "name": "id",
-        "type": "STRING"
-      },
-      {
-        "mode": "NULLABLE",
-        "name": "created",
-        "type": "TIMESTAMP"
-      }
-    ]
-  },
-  "selfLink": "https://bigquery.googleapis.com/bigquery/v2/projects/bigquery-test-423213/datasets/test_dataset/tables/BQ Example Table",
-  "tableReference": {
-    "datasetId": "test_dataset",
+  "routineReference": {
     "projectId": "bigquery-test-423213",
-    "tableId": "BQ_Table_Function"
+    "datasetId": "test_dataset",
+    "routineId": "BQ_Table_Function"
   },
-  "type": "TABLE_VALUED_FUNCTION",
+  "routineType": "TABLE_VALUED_FUNCTION",
+  "language": "SQL",
+  "description": "This is a test table",
   "arguments": [
     {
       "name": "start_ts",
@@ -49,6 +22,61 @@
           "typeKind": "STRING"
         }
       }
+    },
+    {
+      "name": "anything",
+      "argumentKind": "ANY_TYPE"
     }
-  ]
+  ],
+  "returnTableType": {
+    "columns": [
+      {
+        "name": "id",
+        "type": {
+          "typeKind": "STRING"
+        }
+      },
+      {
+        "name": "created",
+        "type": {
+          "typeKind": "TIMESTAMP"
+        }
+      },
+      {
+        "name": "tags",
+        "type": {
+          "typeKind": "ARRAY",
+          "arrayElementType": {
+            "typeKind": "STRING"
+          }
+        }
+      },
+      {
+        "name": "address",
+        "type": {
+          "typeKind": "STRUCT",
+          "structType": {
+            "fields": [
+              {
+                "name": "city",
+                "type": {
+                  "typeKind": "STRING"
+                }
+              },
+              {
+                "name": "zip_codes",
+                "type": {
+                  "typeKind": "ARRAY",
+                  "arrayElementType": {
+                    "typeKind": "INT64"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "definitionBody": "SELECT id, created, tags, address FROM test_dataset.orders WHERE created >= start_ts"
 }

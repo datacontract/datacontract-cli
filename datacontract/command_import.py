@@ -223,6 +223,10 @@ def import_bigquery(
             help="List of table function ids to import from the BigQuery API (repeat for multiple table function ids)."
         ),
     ] = None,
+    include_table_valued_functions: Annotated[
+        bool,
+        typer.Option(help="Also import all table functions of the dataset from the BigQuery API."),
+    ] = False,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -240,6 +244,7 @@ def import_bigquery(
         bigquery_dataset=dataset,
         bigquery_table=table,
         bigquery_table_valued_function=table_valued_function,
+        bigquery_include_table_valued_functions=include_table_valued_functions,
         owner=owner,
         id=id,
     )

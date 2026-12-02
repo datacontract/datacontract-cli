@@ -28,6 +28,7 @@ import re
 from typing import Optional
 
 from open_data_contract_standard.model import Server
+from sqlglot import exp
 
 from datacontract.model.server import get_server_type
 
@@ -343,6 +344,30 @@ def _read_bigquery(con, server: Server, model: str) -> Optional[dict[str, str]]:
     return _map_full_type(con, query)
 
 
+def _read_bigquery_function(con, server: Server, model: str) -> Optional[dict[str, str]]:
+    """A table function has no row in INFORMATION_SCHEMA.COLUMNS; the columns are in the `data_type` of its
+    INFORMATION_SCHEMA.ROUTINES row, as `TABLE<column TYPE, ...>`, which is NULL without `RETURNS TABLE`."""
+    if not server.project or not server.dataset:
+        return None
+    query = (
+        "SELECT data_type "
+        f"FROM `{server.project}.{server.dataset}`.INFORMATION_SCHEMA.ROUTINES "
+        f"WHERE routine_name = '{_quote(model)}' AND routine_type = 'TABLE FUNCTION'"
+    )
+    rows = _rows(con, query)
+    match = (
+        re.fullmatch(r"\s*TABLE\s*<(.*)>\s*", str(rows[0][0] or ""), flags=re.IGNORECASE | re.DOTALL) if rows else None
+    )
+    if match is None:
+        return None
+    try:
+        columns = exp.DataType.build(f"STRUCT<{match.group(1)}>", dialect="bigquery").expressions
+        return {c.name.lower(): c.args["kind"].sql(dialect="bigquery") for c in columns} or None
+    except Exception as e:  # a format this does not read falls back to the logicalType, as an unreadable catalog does
+        logger.debug("Could not read the return type of table function %s: %s", model, e)
+        return None
+
+
 def _read_exasol(con, server: Server, model: str) -> Optional[dict[str, str]]:
     """Exasol reports a complete type string in ``SYS.EXA_ALL_COLUMNS.column_type``,
     with the character set appended to string types (``VARCHAR(100) UTF8``)."""
@@ -419,11 +444,13 @@ _READERS = {
 }
 
 
-def fetch_native_types(con, server: Server, model: str) -> Optional[dict[str, str]]:
-    """Return ``{column_name_lower: native_type_string}`` for ``model``.
+def fetch_native_types(con, server: Server, model: str, function: bool = False) -> Optional[dict[str, str]]:
+    """Return ``{column_name_lower: native_type_string}`` for ``model``, a BigQuery table function if ``function``.
 
     Returns ``None`` when the native declared type is unavailable for this
     backend, so the caller skips physical type checks rather than failing them.
     """
     strategy = _CATALOG_STRATEGY.get(get_server_type(server))
+    if function:
+        return _read_bigquery_function(con, server, model) if strategy == "bigquery" else None
     return _READERS[strategy](con, server, model) if strategy else None
