@@ -21,8 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract import odata` writes `entitySet` or `singleton` as the schema `physicalType` instead of the custom properties `odataMetadataUrl` and `odataEntitySet` (#1842 @jahlen)
 
 ### Fixed
-- `datacontract export dqx` skips quality rules that are not DQX checks with a warning instead of failing with `'NoneType' object is not subscriptable`
-- `datacontract export dqx` exports DQX checks on array items, and passes the property to `sql_expression` and other multi-column checks as `columns`
+- `datacontract export dqx` skips quality rules it cannot export with a warning instead of failing with `'NoneType' object is not subscriptable`
+- `datacontract export dqx` passes the property to `sql_expression` and other multi-column checks as `columns`
+- `datacontract export dqx` reads DQX checks written as a YAML string, and gives each property its own column when properties share a check through a YAML anchor
 - `datacontract test` checks the constraints and quality rules of nested properties (struct fields and array items) on Dremio servers
 - `datacontract test` reads Trino tables again on a new installation, which failed with `Column 'current_schema' cannot be resolved` since sqlglot 30.36.0
 - `datacontract test` compares the length of a Snowflake `BINARY`, the precision of a `DECFLOAT` and the element type and dimension of a `VECTOR` column with the `physicalType`, instead of failing a `physicalType` that states them

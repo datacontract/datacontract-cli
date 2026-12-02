@@ -217,7 +217,7 @@ def test_extract_none_from_datacontract_without_quality():
     assert yaml.safe_load(actual) == expected_rules
 
 
-def test_to_dqx_skips_non_dqx_quality_rules(caplog):
+def test_to_dqx_skips_rules_it_cannot_export(caplog):
     data_contract_str = """
 apiVersion: v3.1.0
 kind: DataContract
@@ -245,30 +245,16 @@ schema:
             description: Status values are documented in the order handbook.
           - type: custom
             engine: dqx
+            name: no_check_block
+            implementation:
+              criticality: error
+              function: is_not_null
+          - type: custom
+            engine: dqx
             implementation:
               criticality: error
               check:
                 function: is_not_null
-"""
-    with caplog.at_level(logging.WARNING, logger="datacontract.export.dqx_exporter"):
-        actual = DataContract(data_contract_str=data_contract_str).export("dqx")
-
-    assert yaml.safe_load(actual) == [
-        {"criticality": "error", "check": {"function": "is_not_null", "arguments": {"column": "order_status"}}}
-    ]
-    assert "order_status (invalidValues), order_status (text), orders (rowCount), orders (sql)" in caplog.text
-
-
-def test_to_dqx_exports_checks_on_array_items():
-    data_contract_str = """
-apiVersion: v3.1.0
-kind: DataContract
-id: orders
-version: 1.0.0
-status: active
-schema:
-  - name: orders
-    properties:
       - name: tags
         logicalType: array
         items:
@@ -279,31 +265,72 @@ schema:
               implementation:
                 criticality: error
                 check:
-                  function: is_not_null_and_not_empty_array
-      - name: line_items
-        logicalType: array
-        items:
-          logicalType: object
-          properties:
-            - name: sku
-              logicalType: string
-              quality:
-                - type: custom
-                  engine: dqx
-                  implementation:
-                    criticality: warn
-                    check:
-                      function: sql_query
-                      arguments:
-                        query: SELECT COUNT(*) = 0 AS condition FROM {{ input_view }}
-                        condition_column: condition
+                  function: is_in_list
+                  arguments:
+                    allowed: ["'new'"]
+"""
+    with caplog.at_level(logging.WARNING, logger="datacontract.export.dqx_exporter"):
+        actual = DataContract(data_contract_str=data_contract_str).export("dqx")
+
+    assert yaml.safe_load(actual) == [
+        {"criticality": "error", "check": {"function": "is_not_null", "arguments": {"column": "order_status"}}}
+    ]
+    assert "order_status (invalidValues), order_status (text), orders (rowCount), orders (sql)" in caplog.text
+    assert "without an implementation.check.function: order_status (no_check_block)" in caplog.text
+    assert "on array items, as DQX checks an array column only as a whole: tags[] (is_in_list)" in caplog.text
+
+
+def test_to_dqx_fills_in_the_column_where_the_check_names_none():
+    data_contract_str = """
+apiVersion: v3.1.0
+kind: DataContract
+id: orders
+version: 1.0.0
+status: active
+schema:
+  - name: orders
+    properties:
+      - name: order_id
+        logicalType: string
+        quality:
+          - type: custom
+            engine: DQX
+            implementation: &not_null
+              criticality: error
+              check:
+                function: is_not_null
+      - name: customer_id
+        logicalType: string
+        quality:
+          - type: custom
+            engine: dqx
+            implementation: *not_null
+          - type: custom
+            engine: dqx
+            implementation: |
+              criticality: warn
+              check:
+                function: is_not_null_and_not_empty
+                for_each_column: [customer_id, order_id]
+          - type: custom
+            engine: dqx
+            implementation:
+              criticality: warn
+              check:
+                function: sql_query
+                arguments:
+                  query: SELECT COUNT(*) = 0 AS condition FROM {{ input_view }}
+                  condition_column: condition
 """
     actual = DataContract(data_contract_str=data_contract_str).export("dqx")
 
+    assert "&" not in actual
     assert yaml.safe_load(actual) == [
+        {"criticality": "error", "check": {"function": "is_not_null", "arguments": {"column": "order_id"}}},
+        {"criticality": "error", "check": {"function": "is_not_null", "arguments": {"column": "customer_id"}}},
         {
-            "criticality": "error",
-            "check": {"function": "is_not_null_and_not_empty_array", "arguments": {"column": "tags"}},
+            "criticality": "warn",
+            "check": {"function": "is_not_null_and_not_empty", "for_each_column": ["customer_id", "order_id"]},
         },
         {
             "criticality": "warn",
