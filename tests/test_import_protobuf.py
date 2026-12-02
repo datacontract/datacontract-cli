@@ -3,6 +3,7 @@ from typer.testing import CliRunner
 
 from datacontract.cli import app
 from datacontract.data_contract import DataContract
+from datacontract.export.protobuf_exporter import to_protobuf
 
 # logging.basicConfig(level=logging.DEBUG, force=True)
 
@@ -72,3 +73,31 @@ def test_import_protobuf_nested_imports_subdirs():
 
     print("Result", result.to_yaml())
     assert yaml.safe_load(result.to_yaml()) == yaml.safe_load(expected)
+
+
+def test_import_then_export_keeps_protobuf_field_numbers(tmp_path):
+    proto = tmp_path / "quotes.proto"
+    proto.write_text(
+        """syntax = "proto3";
+
+message Quote {
+  string quote_id = 1;
+  Leg leg = 5;
+  repeated Leg legs = 9;
+}
+
+message Leg {
+  int32 leg_id = 3;
+  double rate = 7;
+}
+"""
+    )
+
+    odcs = DataContract.import_from_source("protobuf", str(proto))
+    result = to_protobuf(odcs)
+
+    assert "quote_id = 1;" in result
+    assert "Leg leg = 5;" in result
+    assert "legs = 9;" in result
+    assert "leg_id = 3;" in result
+    assert "rate = 7;" in result

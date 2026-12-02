@@ -108,6 +108,17 @@ def _render_native(node: dict) -> str:
     if node_type == "TEXT":
         length = node.get("length")
         return f"VARCHAR({length})" if length is not None else "VARCHAR"
+    if node_type == "BINARY":
+        length = node.get("length")
+        return f"BINARY({length})" if length is not None else "BINARY"
+    if node_type == "DECFLOAT":
+        precision = node.get("precision")
+        return f"DECFLOAT({precision})" if precision is not None else "DECFLOAT"
+    if node_type == "VECTOR":
+        # a vector holds INT (FIXED) or FLOAT (REAL) elements
+        element = {"FIXED": "INT", "REAL": "FLOAT"}.get((node.get("vectorElementType") or {}).get("type"))
+        dimension = node.get("dimension")
+        return f"VECTOR({element}, {dimension})" if element and dimension is not None else "VECTOR"
     return str(node_type)
 
 

@@ -14,16 +14,25 @@ schema:
   - name: id
     physicalType: '9'
     description: Field id
+    customProperties:
+    - property: protoFieldNumber
+      value: 1
     logicalType: string
     required: false
   - name: name
     physicalType: '9'
     description: Field name
+    customProperties:
+    - property: protoFieldNumber
+      value: 2
     logicalType: string
     required: false
   - name: price
     physicalType: '1'
     description: Field price
+    customProperties:
+    - property: protoFieldNumber
+      value: 3
     logicalType: number
     required: false
   - name: category
@@ -36,6 +45,8 @@ schema:
         CATEGORY_ELECTRONICS: 1
         CATEGORY_CLOTHING: 2
         CATEGORY_HOME_APPLIANCES: 3
+    - property: protoFieldNumber
+      value: 4
     logicalType: string
     required: false
     enum:
@@ -50,11 +61,17 @@ schema:
   - name: tags
     physicalType: '9'
     description: Field tags
+    customProperties:
+    - property: protoFieldNumber
+      value: 5
     logicalType: string
     required: false
   - name: reviews
     physicalType: repeated message
     description: List of Review
+    customProperties:
+    - property: protoFieldNumber
+      value: 6
     logicalType: array
     items:
       name: items
@@ -64,16 +81,25 @@ schema:
       - name: user
         physicalType: '9'
         description: Field user
+        customProperties:
+        - property: protoFieldNumber
+          value: 1
         logicalType: string
         required: false
       - name: rating
         physicalType: '5'
         description: Field rating
+        customProperties:
+        - property: protoFieldNumber
+          value: 2
         logicalType: integer
         required: false
       - name: comment
         physicalType: '9'
         description: Field comment
+        customProperties:
+        - property: protoFieldNumber
+          value: 3
         logicalType: string
         required: false
 - name: Review
@@ -85,16 +111,25 @@ schema:
   - name: user
     physicalType: '9'
     description: Field user
+    customProperties:
+    - property: protoFieldNumber
+      value: 1
     logicalType: string
     required: false
   - name: rating
     physicalType: '5'
     description: Field rating
+    customProperties:
+    - property: protoFieldNumber
+      value: 2
     logicalType: integer
     required: false
   - name: comment
     physicalType: '9'
     description: Field comment
+    customProperties:
+    - property: protoFieldNumber
+      value: 3
     logicalType: string
     required: false
 
