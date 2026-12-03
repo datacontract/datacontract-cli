@@ -838,7 +838,8 @@ def _library_metric_singular_test(
         }[metric]
         description = quality.description or f"Check that field {field} has {bound}"
     else:
-        label, check_type = metric, "model_duplicate_values"
+        # The columns are part of the key, as in the native engine's check
+        label, check_type = metric, f"{'__'.join(columns)}__model_duplicate_values"
         description = quality.description or f"Check that model {model} has {bound} for columns {', '.join(columns)}"
     return SingularTest(
         filename=_slugify(f"{contract_id}__{contract_version}__{model}__{label}") + ".sql",
