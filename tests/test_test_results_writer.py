@@ -1,3 +1,5 @@
+import socket
+
 import pytest
 import typer
 from open_data_contract_standard.model import OpenDataContractStandard, Server
@@ -84,6 +86,44 @@ def test_a_run_that_skipped_every_check_says_so():
     )
     assert result.exit_code == 0
     assert "All checks were skipped" in result.stdout
+
+
+def test_a_failed_connection_is_the_only_error_listed(tmp_path, monkeypatch):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        closed_port = s.getsockname()[1]
+    contract = tmp_path / "datacontract.yaml"
+    contract.write_text(f"""apiVersion: v3.1.0
+kind: DataContract
+id: orders
+version: 1.0.0
+status: active
+servers:
+  - server: production
+    type: postgres
+    host: 127.0.0.1
+    port: {closed_port}
+    database: shop
+    schema: public
+schema:
+  - name: orders
+    properties:
+      - name: order_id
+        logicalType: string
+        required: true
+        unique: true
+      - name: amount
+        logicalType: integer
+""")
+    monkeypatch.setenv("DATACONTRACT_POSTGRES_USERNAME", "postgres")
+    monkeypatch.setenv("DATACONTRACT_POSTGRES_PASSWORD", "postgres")
+
+    result = runner.invoke(app, ["test", str(contract)])
+
+    assert result.exit_code == 1
+    findings = result.stdout.split("found the following errors:")[1]
+    assert findings.lstrip().startswith("1) Data Contract Tests: ")
+    assert "2) " not in findings
 
 
 def test_a_failed_run_links_the_reference_page_of_its_server_type():

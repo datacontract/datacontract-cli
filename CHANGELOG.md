@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `datacontract test` lists only the error when it cannot connect, and reports the checks it did not run as skipped instead of listing each with `None`
+
 ## [1.2.12] - 2026-12-03
 
 ### Added

@@ -293,6 +293,12 @@ class DataContract:
             logger.exception("Exception occurred")
             run.log_error(str(e))
 
+        # Checks registered before the run stopped, e.g. at a failed connection, did not run
+        for check in run.checks:
+            if check.result is None:
+                check.result = ResultEnum.skipped
+                check.reason = "Not executed, as the test stopped before this check"
+
         run.finish()
 
         if self._publish_url is not None or self._publish_test_results:
