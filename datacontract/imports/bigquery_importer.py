@@ -177,8 +177,15 @@ def convert_bigquery_routine_to_schema(routine: dict, client=None):
     columns = routine.get("returnTableType", {}).get("columns")
     if columns:
         fields = [_table_field(c["name"], c["type"]) for c in columns]
+    elif client:
+        fields = _dry_run_fields(client, reference, arguments)
     else:
-        fields = _dry_run_fields(client, reference, arguments) if client else []
+        logging.getLogger(__name__).warning(
+            "Table function %s has no RETURNS TABLE, so its columns can't be read from the JSON file; "
+            "import it from the BigQuery API with --table-valued-function to infer them.",
+            reference["routineId"],
+        )
+        fields = []
 
     schema_obj = create_schema_object(
         name=reference["routineId"],

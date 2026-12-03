@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -114,6 +115,16 @@ def test_import_bigquery_table_valued_function_with_any_type_argument_and_no_ret
     client.query.assert_not_called()
     assert not result.schema_[0].properties
     assert result.schema_[0].customProperties[0].value == [{"name": "x", "physicalType": "ANY TYPE"}]
+
+
+def test_import_bigquery_table_valued_function_json_without_returns_table_warns(tmp_path, caplog):
+    source = tmp_path / "fn.json"
+    source.write_text(json.dumps(_routine(returnTableType={})))
+
+    result = import_bigquery_from_json(str(source))
+
+    assert not result.schema_[0].properties
+    assert "fn has no RETURNS TABLE, so its columns can't be read from the JSON file" in caplog.text
 
 
 def _list_dataset(client):

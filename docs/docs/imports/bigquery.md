@@ -30,7 +30,7 @@ datacontract import bigquery \
   --output datacontract.yaml
 ```
 
-The schema gets `physicalType: table_valued_function`, with the columns of the function and its arguments (`name`, `logicalType`, `physicalType`, e.g. `ARRAY<STRING>`) in the `arguments` custom property. Without a `RETURNS TABLE`, the columns are inferred with a dry run of a call with NULL arguments, which is not possible for a function with an `ANY TYPE` argument; such a function is imported without columns, with a warning.
+The schema gets `physicalType: table_valued_function`, with the columns of the function and its arguments (`name`, `logicalType`, `physicalType`, e.g. `ARRAY<STRING>`) in the `arguments` custom property. Without a `RETURNS TABLE`, the columns are inferred with a dry run of a call with NULL arguments, which is not possible for a function with an `ANY TYPE` argument, nor for a routine imported from a JSON file with `--source`; such a function is imported without columns, with a warning.
 
 An `ANY TYPE` argument accepts any type, so it is imported with `physicalType: ANY TYPE` and without a `logicalType` (ODCS has no logical type for it); every other argument has both.
 
