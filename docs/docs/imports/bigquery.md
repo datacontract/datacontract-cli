@@ -20,6 +20,31 @@ datacontract import bigquery \
 
 Repeat `--table` for multiple tables, or omit it to import every table in the dataset. Authentication uses Application Default Credentials (`gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS`).
 
+Table functions are imported with `--table-valued-function` (repeatable), or all at once with `--include-table-valued-functions` (not both). Without `--table`, `--include-table-valued-functions` imports all tables of the dataset as well:
+
+```bash
+datacontract import bigquery \
+  --project my-project \
+  --dataset my_dataset \
+  --table-valued-function orders_in_window \
+  --output datacontract.yaml
+```
+
+The schema gets `physicalType: table_valued_function`, with the columns of the function and its arguments (`name`, `logicalType`, `physicalType`, e.g. `ARRAY<STRING>`) in the `arguments` custom property. Without a `RETURNS TABLE`, the columns are inferred with a dry run of a call with NULL arguments, which is not possible for a function with an `ANY TYPE` argument, nor for a routine imported from a JSON file with `--source`; such a function is imported without columns, with a warning.
+
+An `ANY TYPE` argument accepts any type, so it is imported with `physicalType: ANY TYPE` and without a `logicalType` (ODCS has no logical type for it); every other argument has both.
+
+To test a function, set the `value` of each argument to the SQL literal to call it with. A test of a function whose argument has no `value` fails, asking to set it; use `value: "NULL"` to call it with NULL:
+
+```yaml
+customProperties:
+  - property: arguments
+    value:
+      - name: start_ts
+        physicalType: TIMESTAMP
+        value: "TIMESTAMP '2024-01-01'"
+```
+
 The generated contract includes a ready-to-test `servers` block, so you can run `datacontract test datacontract.yaml` immediately afterwards — see the **[BigQuery connection guide](../testing/bigquery.md)** for the full 5-minute walkthrough and troubleshooting.
 
 ## From an exported JSON file

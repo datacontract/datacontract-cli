@@ -175,7 +175,7 @@ def test_a_catalog_that_cannot_be_read_is_reported(monkeypatch):
     from datacontract.engines.checks.create_checks import create_checks
     from datacontract.engines.ibis import ibis_check_execute
 
-    monkeypatch.setattr(ibis_check_execute, "fetch_native_types", lambda con, server, model: None)
+    monkeypatch.setattr(ibis_check_execute, "fetch_native_types", lambda con, server, model, function_call=None: None)
     con = ibis.duckdb.connect()
     con.create_table("orders", pd.DataFrame({"order_id": [1, 2]}))
     server = Server(server="production", type="postgres", host="localhost", port=5432, database="db")

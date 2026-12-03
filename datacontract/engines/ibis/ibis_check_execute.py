@@ -16,9 +16,10 @@ from collections import defaultdict
 from functools import cache
 from typing import List, Optional
 
-from open_data_contract_standard.model import OpenDataContractStandard, SchemaProperty, Server
+from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty, Server
 
 from datacontract.engines.checks.check_spec import CheckSpec, Hop, MetricType, Op, path_text
+from datacontract.engines.checks.create_checks import to_schema_name
 from datacontract.engines.checks.physical_type_match import physical_type_matches
 from datacontract.engines.checks.severity import failure_result
 from datacontract.engines.checks.type_normalize import (
@@ -37,6 +38,7 @@ from datacontract.engines.ibis.native_type import (
 from datacontract.engines.ibis.snowflake_structured_types import fetch_structured_types, has_nesting
 from datacontract.imports.odcs_helper import property_from_type_string
 from datacontract.model.exceptions import DataContractException
+from datacontract.model.odcs import is_table_valued_function, table_function_arguments
 from datacontract.model.run import Check, ResultEnum, Run
 from datacontract.model.server import get_server_type
 
@@ -180,6 +182,7 @@ def execute_ibis_checks(
     for spec in executable:
         by_model[spec.model].append(spec)
 
+    schema_objects = {to_schema_name(s, get_server_type(server)): s for s in data_contract.schema_ or []}
     try:
         for model, model_specs in by_model.items():
             _run_model(
@@ -192,6 +195,7 @@ def execute_ibis_checks(
                 include_failed_samples,
                 row_filter=(model_filters or {}).get(model),
                 schema_name=schema_name,
+                schema_object=schema_objects.get(model),
             )
     finally:
         _maybe_disconnect(con, spark, duckdb_connection)
@@ -227,9 +231,10 @@ def _run_model(
     include_failed_samples: bool = False,
     row_filter: Optional[str] = None,
     schema_name: str = "all",
+    schema_object: Optional[SchemaObject] = None,
 ):
     try:
-        t = _resolve_table(con, model, _table_database(con, server))
+        t = _resolve_model(con, server, model, schema_object)
     except Exception as e:
         logger.warning("Could not read model '%s': %s", model, e)
         _fail_all(run, specs, ResultEnum.failed, f"Could not read model '{model}': {e}")
@@ -242,7 +247,10 @@ def _run_model(
     # fetch once per model, and only when such a check exists.
     native_types = None
     if any(spec.metric == MetricType.FIELD_PHYSICAL_TYPE for spec in specs):
-        native_types = fetch_native_types(con, server, model)
+        function_call = None
+        if schema_object is not None and is_table_valued_function(schema_object):
+            function_call = _table_function_call(server, model, schema_object)
+        native_types = fetch_native_types(con, server, model, function_call=function_call)
         if native_types is None and supports_native_type_introspection(get_server_type(server)):
             # Each physical type check falls back to its logicalType, which can pass a
             # physicalType nothing compared, so the run has to say so.
@@ -1744,6 +1752,28 @@ def _resolve_table(con, model: str, database: Optional[str] = None):
         if match is None:
             raise
         return con.table(match, **kwargs)
+
+
+def _table_function_call(server: Server, model: str, schema_object: SchemaObject) -> str:
+    """The query calling a BigQuery table function with the `value` of each argument, a SQL literal."""
+    if get_server_type(server) != "bigquery":
+        raise ValueError(f"Table function '{model}' cannot be tested: table functions need a bigquery server.")
+    arguments = table_function_arguments(schema_object)
+    missing = [a["name"] for a in arguments if "value" not in a]
+    if missing:
+        raise ValueError(
+            f"Set the value of the argument(s) {', '.join(missing)} of table function '{model}' "
+            "in its arguments custom property, as a SQL literal; NULL calls it with NULL."
+        )
+    values = ", ".join("NULL" if a["value"] is None else str(a["value"]) for a in arguments)
+    return f"SELECT * FROM `{server.project}.{server.dataset}.{model}`({values})"
+
+
+def _resolve_model(con, server: Optional[Server], model: str, schema_object: Optional[SchemaObject] = None):
+    """A table function is called, any other model is read as a table."""
+    if schema_object is not None and is_table_valued_function(schema_object):
+        return con.sql(_table_function_call(server, model, schema_object))
+    return _resolve_table(con, model, _table_database(con, server))
 
 
 def _postgres_table_unmappable_as_unknown(con, name: str, database: Optional[str]):

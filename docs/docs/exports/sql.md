@@ -81,6 +81,18 @@ FROM bronze.orders orders
 JOIN bronze.customers customers ON <TODO: join condition>;
 ```
 
+## BigQuery table functions
+
+A schema with `physicalType: table_valued_function` is exported with `--dialect bigquery` as a `CREATE OR REPLACE TABLE FUNCTION` with the arguments from its `arguments` custom property and the columns as `RETURNS TABLE`. A data contract describes what the function takes and returns, not how it computes the rows, so the body is a `<TODO: function body>` that you replace before creating the function, and a warning is logged. Table functions are only exported for BigQuery; other dialects leave the function out with a comment.
+
+```sql
+CREATE OR REPLACE TABLE FUNCTION orders_since(start_ts TIMESTAMP)
+RETURNS TABLE<order_id STRING, created TIMESTAMP>
+AS (
+  <TODO: function body>
+);
+```
+
 ## ClickHouse
 
 ```bash
