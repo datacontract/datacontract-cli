@@ -247,9 +247,10 @@ def _run_model(
     # fetch once per model, and only when such a check exists.
     native_types = None
     if any(spec.metric == MetricType.FIELD_PHYSICAL_TYPE for spec in specs):
-        native_types = fetch_native_types(
-            con, server, model, function=schema_object is not None and is_table_valued_function(schema_object)
-        )
+        function_call = None
+        if schema_object is not None and is_table_valued_function(schema_object):
+            function_call = _table_function_call(server, model, schema_object)
+        native_types = fetch_native_types(con, server, model, function_call=function_call)
         if native_types is None and supports_native_type_introspection(get_server_type(server)):
             # Each physical type check falls back to its logicalType, which can pass a
             # physicalType nothing compared, so the run has to say so.
@@ -1753,8 +1754,8 @@ def _resolve_table(con, model: str, database: Optional[str] = None):
         return con.table(match, **kwargs)
 
 
-def _resolve_function(con, server: Server, model: str, schema_object: SchemaObject):
-    """Call a BigQuery table function with the `value` of each argument, a SQL literal."""
+def _table_function_call(server: Server, model: str, schema_object: SchemaObject) -> str:
+    """The query calling a BigQuery table function with the `value` of each argument, a SQL literal."""
     if get_server_type(server) != "bigquery":
         raise ValueError(f"Table function '{model}' cannot be tested: table functions need a bigquery server.")
     arguments = table_function_arguments(schema_object)
@@ -1765,13 +1766,13 @@ def _resolve_function(con, server: Server, model: str, schema_object: SchemaObje
             "in its arguments custom property, as a SQL literal; NULL calls it with NULL."
         )
     values = ", ".join("NULL" if a["value"] is None else str(a["value"]) for a in arguments)
-    return con.sql(f"SELECT * FROM `{server.project}.{server.dataset}.{model}`({values})")
+    return f"SELECT * FROM `{server.project}.{server.dataset}.{model}`({values})"
 
 
 def _resolve_model(con, server: Optional[Server], model: str, schema_object: Optional[SchemaObject] = None):
     """A table function is called, any other model is read as a table."""
     if schema_object is not None and is_table_valued_function(schema_object):
-        return _resolve_function(con, server, model, schema_object)
+        return con.sql(_table_function_call(server, model, schema_object))
     return _resolve_table(con, model, _table_database(con, server))
 
 
