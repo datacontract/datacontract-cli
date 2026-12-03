@@ -45,6 +45,62 @@ def test_test_schema_name_option_in_help():
     assert "--schema-name" in plain_output
 
 
+@pytest.mark.parametrize(
+    ("servers", "selection", "exit_code", "reported_server"),
+    [
+        (("staging", "production"), None, 0, "staging"),
+        (("staging", "production"), "production", 1, "production"),
+        (("staging", "production"), "all", 1, None),
+        (("production", "staging"), "all", 1, None),
+        (("staging",), "all", 0, "staging"),
+    ],
+)
+def test_server_selection(tmp_path, servers, selection, exit_code, reported_server):
+    for name, amount in (("staging", 500), ("production", -500)):
+        (tmp_path / f"{name}.csv").write_text(f"amount\n{amount}\n", encoding="utf-8")
+    contract = tmp_path / "contract.yaml"
+    contract.write_text(
+        yaml.safe_dump(
+            {
+                "apiVersion": "v3.1.0",
+                "kind": "DataContract",
+                "id": "test-server-selection",
+                "name": "Test server selection",
+                "version": "1.0.0",
+                "status": "active",
+                "servers": [
+                    {"server": name, "type": "local", "format": "csv", "path": str(tmp_path / f"{name}.csv")}
+                    for name in servers
+                ],
+                "schema": [
+                    {
+                        "name": "orders",
+                        "properties": [
+                            {"name": "amount", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}}
+                        ],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    report_path = tmp_path / "results.json"
+    args = ["test", str(contract), "--output", str(report_path)]
+    if selection is not None:
+        args.extend(("--server", selection))
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == exit_code, result.output
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["server"] == reported_server
+    if selection == "all" and len(servers) > 1:
+        assert any(check["name"].startswith("staging: ") and check["result"] == "passed" for check in report["checks"])
+        assert any(
+            check["name"].startswith("production: ") and check["result"] == "failed" for check in report["checks"]
+        )
+        assert len({check["key"] for check in report["checks"]}) == len(report["checks"])
+
+
 def test_loads_env_file_from_current_working_directory(tmp_path, monkeypatch):
     (tmp_path / ".env").write_text("DATACONTRACT_TEST_DOTENV_VAR=from-dotenv\n")
     monkeypatch.chdir(tmp_path)

@@ -17,6 +17,8 @@ import {EntropyExplainsVideo, EntropyExplainsLink} from '@site/src/components/En
 datacontract test --server production datacontract.yaml
 ```
 
+Without `--server`, the command tests the first server in the contract. Use `--server all` to test every configured server. The command fails if any server's test fails. When testing multiple servers, `--output` writes one report with each check identified by server.
+
 ## Supported connections
 
 <div className="card-grid">

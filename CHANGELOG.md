@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `datacontract test --server all` checks every configured server (#1879)
+
 ## [1.2.12] - 2026-12-03
 
 ### Added
