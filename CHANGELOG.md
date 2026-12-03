@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `datacontract breaking` grades changes to tables and columns named `quality`, `relationships` or `required` like any other table or column, instead of missing them or failing (#1878 @SreeramaYeshwanthGowd)
+
 ## [1.2.12] - 2026-12-03
 
 ### Added
