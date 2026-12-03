@@ -118,7 +118,8 @@ def test_a_missing_table_fails_with_the_identifier(catalog):
 
     run = DataContract(data_contract_str=contract).test()
 
-    assert run.result == ResultEnum.failed
+    # the checks that could not run on the missing table are errors
+    assert run.result == ResultEnum.error
     reason = next(c.reason for c in run.checks if c.result == ResultEnum.failed)
     assert "finance.orders" in reason and "not found" in reason
 
@@ -282,7 +283,8 @@ def test_an_unknown_ref_fails_with_the_table_and_the_ref(sql_contract_with_histo
 
     run = DataContract(data_contract_str=contract).test()
 
-    assert run.result == ResultEnum.failed
+    # the checks that could not run on the unknown ref are errors
+    assert run.result == ResultEnum.error
     reason = next(c.reason for c in run.checks if c.result == ResultEnum.failed)
     assert "sales.orders" in reason and f"'{ref}'" in reason
 

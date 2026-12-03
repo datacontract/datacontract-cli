@@ -44,13 +44,14 @@ def test_the_actian_synonyms_resolve_to_one_spelling(declared, resolved):
     assert get_server_type(Server(server="s", type=declared)) == resolved
 
 
-def test_a_lint_only_server_type_explains_itself_instead_of_failing():
+def test_a_lint_only_server_type_explains_itself():
     contract = CONTRACT.format(server="    type: teradata\n    host: td.acme.com\n    database: SALES")
 
     run = DataContract(data_contract_str=contract).test()
 
     print(run.pretty())
-    assert run.result == ResultEnum.warning
+    # none of the checks ran, so the run cannot pass or end as a mere warning
+    assert run.result == ResultEnum.error
     reason = next(c.reason for c in run.checks if c.name == "Check that server type is supported")
     assert "teradata" in reason and "valid in ODCS" in reason
     assert "teradata" in LINT_ONLY_SERVER_TYPES

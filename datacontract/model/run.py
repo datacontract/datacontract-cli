@@ -236,6 +236,16 @@ class Run(BaseModel):
 
     def finish(self):
         self.timestampEnd = datetime.now(timezone.utc)
+        if not self.dryRun:
+            # A check that is still unset was registered but never ran, for
+            # example because the data could not be read. It must not let the
+            # run pass or end as a mere warning.
+            for check in self.checks:
+                if check.result is None:
+                    check.result = ResultEnum.error
+                    check.reason = (
+                        check.reason or "The check did not run. The other errors and warnings of this run say why."
+                    )
         self.calculate_result()
 
     def calculate_result(self):

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `datacontract test` reports a check that did not run as an error instead of ending with a warning (#1877 @SreeramaYeshwanthGowd)
+
 ## [1.2.12] - 2026-12-03
 
 ### Added
