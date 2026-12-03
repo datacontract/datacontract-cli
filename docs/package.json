@@ -44,7 +44,8 @@
     "brace-expansion": "^5.0.12",
     "uuid": "11.1.1",
     "minimatch": "^10.2.6",
-    "yaml": "^2.9.0"
+    "yaml": "^2.9.0",
+    "websocket-driver": "^0.8.3"
   },
   "browserslist": {
     "production": [
