@@ -145,7 +145,7 @@ def convert_unity_schema(odcs: OpenDataContractStandard, unity_schema: TableInfo
 
     schema_obj = create_schema_object(
         name=table_id,
-        physical_type="table",
+        physical_type="view" if unity_schema.table_type and "VIEW" in unity_schema.table_type.value else "table",
         description=unity_schema.comment,
         properties=properties,
     )
