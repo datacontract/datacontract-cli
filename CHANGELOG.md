@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- `datacontract test` reports every check on its own when several rules of a schema make the same kind of check (such as two `duplicateValues` rules, or both exclusive bounds), instead of passing on another check's result or failing every check of the schema (#1876 @SreeramaYeshwanthGowd)
+- `datacontract test` gives each check its own result when several rules of a schema make the same kind of check (#1876 @SreeramaYeshwanthGowd)
 
 ## [1.2.12] - 2026-12-03
 
