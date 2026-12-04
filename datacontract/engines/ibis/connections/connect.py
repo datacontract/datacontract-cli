@@ -901,7 +901,7 @@ def _connect_athena(ibis, data_contract: OpenDataContractStandard, server: Serve
         from datacontract.engines.ibis.connections.athena_ref import pin_tables_to_ref
 
         tables = [to_schema_name(schema, "athena") for schema in (data_contract.schema_ if data_contract else []) or []]
-        pin_tables_to_ref(con, ref, tables, run)
+        pin_tables_to_ref(con, ref, tables, schema, catalog or "awsdatacatalog", run)
     return con
 
 

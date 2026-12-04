@@ -152,9 +152,8 @@ class FakeCursor:
 
 
 def _connect_at_ref(env, ref, refs=None, snapshots=(), snapshot_columns=(("id", "integer"),), tables=("orders",)):
-    """An unconnected ibis Athena backend.
-
-    Only the orders table has the given tags and branches and snapshots.
+    """An unconnected ibis Athena backend for a contract of ``tables``.
+    Only the orders table has the given tags, branches and snapshots.
     """
     from ibis.backends.athena import Backend
 
@@ -255,7 +254,5 @@ def test_sql_quality_queries_keep_a_same_named_table_of_another_database_current
 def test_a_sql_quality_query_fails_when_another_contract_table_lacks_the_ref(env):
     con = _connect_at_ref(env, "v1", refs={"v1": 42}, tables=("orders", "customers"))
 
-    with pytest.raises(
-        ValueError, match="The SQL quality rule reads 'customers', which has no tag, branch, or snapshot 'v1'"
-    ):
+    with pytest.raises(ValueError, match="Table 'customers' has no tag, branch, or snapshot 'v1'"):
         con.raw_sql("SELECT COUNT(*) FROM orders JOIN customers USING (id)")
