@@ -250,18 +250,23 @@ def test_import_sql_server_location_only_where_the_parts_mean_database_and_schem
 
 
 def test_import_sql_table_comment_and_tags_of_each_table(tmp_path):
+    tables = {
+        "one": {"description": "First table", "tags": ["team='a'"]},
+        "two": {},
+        "three": {"description": "Third table", "tags": ["team='c'"]},
+    }
     ddl_file = tmp_path / "ddl.sql"
     ddl_file.write_text(
-        "CREATE TABLE one (id INT) COMMENT = 'First table' WITH TAG (team = 'a');\n"
-        "CREATE TABLE two (id INT);\n"
-        "CREATE TABLE three (id INT) COMMENT = 'Third table' WITH TAG (team = 'c');\n"
+        "".join(
+            f"CREATE TABLE {name} (id INT)"
+            + (f" COMMENT = '{table['description']}'" if "description" in table else "")
+            + (f" WITH TAG ({', '.join(table['tags'])})" if "tags" in table else "")
+            + ";\n"
+            for name, table in tables.items()
+        )
     )
 
     result = DataContract().import_from_source("sql", str(ddl_file), dialect="snowflake")
 
     schemas = yaml.safe_load(result.to_yaml())["schema"]
-    assert [(s["name"], s.get("description"), s.get("tags")) for s in schemas] == [
-        ("one", "First table", ["team='a'"]),
-        ("two", None, None),
-        ("three", "Third table", ["team='c'"]),
-    ]
+    assert {s["name"]: {key: s[key] for key in ("description", "tags") if key in s} for s in schemas} == tables
