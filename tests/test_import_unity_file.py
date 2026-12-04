@@ -1,3 +1,6 @@
+import json
+
+import pytest
 import yaml
 from typer.testing import CliRunner
 
@@ -124,3 +127,25 @@ def test_unity_stays_available_but_is_hidden_from_help():
     assert "databricks" in help_output
     assert "unity" not in help_output
     assert CliRunner().invoke(app, ["import", "unity", "--source", SOURCE]).exit_code == 0
+
+
+@pytest.mark.parametrize(
+    "table_type, physical_type",
+    [
+        ("EXTERNAL", "table"),
+        ("STREAMING_TABLE", "table"),
+        ("VIEW", "view"),
+        ("MATERIALIZED_VIEW", "view"),
+        ("METRIC_VIEW", "view"),
+    ],
+)
+def test_import_unity_physical_type_follows_the_table_type(tmp_path, table_type, physical_type):
+    with open(SOURCE) as file:
+        unity_table = json.load(file)
+    unity_table["table_type"] = table_type
+    source = tmp_path / "unity_table_schema.json"
+    source.write_text(json.dumps(unity_table))
+
+    result = DataContract.import_from_source("databricks", str(source))
+
+    assert result.schema_[0].physicalType == physical_type
