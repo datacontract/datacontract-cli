@@ -247,3 +247,21 @@ def test_import_sql_server_location_only_where_the_parts_mean_database_and_schem
     server = yaml.safe_load(result.to_yaml())["servers"][0]
     assert server["database"] == "my_database"
     assert server["schema"] == "my_schema"
+
+
+def test_import_sql_table_comment_and_tags_of_each_table(tmp_path):
+    ddl_file = tmp_path / "ddl.sql"
+    ddl_file.write_text(
+        "CREATE TABLE one (id INT) COMMENT = 'First table' WITH TAG (team = 'a');\n"
+        "CREATE TABLE two (id INT);\n"
+        "CREATE TABLE three (id INT) COMMENT = 'Third table' WITH TAG (team = 'c');\n"
+    )
+
+    result = DataContract().import_from_source("sql", str(ddl_file), dialect="snowflake")
+
+    schemas = yaml.safe_load(result.to_yaml())["schema"]
+    assert [(s["name"], s.get("description"), s.get("tags")) for s in schemas] == [
+        ("one", "First table", ["team='a'"]),
+        ("two", None, None),
+        ("three", "Third table", ["team='c'"]),
+    ]
