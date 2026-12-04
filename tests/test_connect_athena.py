@@ -151,8 +151,11 @@ class FakeCursor:
         pass
 
 
-def _connect_at_ref(env, ref, refs=None, snapshots=(), snapshot_columns=(("id", "integer"),)):
-    """An unconnected ibis Athena backend whose orders table has the given tags and branches and snapshots."""
+def _connect_at_ref(env, ref, refs=None, snapshots=(), snapshot_columns=(("id", "integer"),), tables=("orders",)):
+    """An unconnected ibis Athena backend.
+
+    Only the orders table has the given tags and branches and snapshots.
+    """
     from ibis.backends.athena import Backend
 
     env.setenv("DATACONTRACT_ATHENA_REF", ref)
@@ -177,7 +180,7 @@ def _connect_at_ref(env, ref, refs=None, snapshots=(), snapshot_columns=(("id", 
         id="orders",
         version="1.0.0",
         status="active",
-        schema=[SchemaObject(name="orders")],
+        schema=[SchemaObject(name=name) for name in tables],
     )
     with patch("ibis.athena.connect", return_value=backend):
         return connect_ibis(Run.create_run(), contract, _server())
@@ -232,3 +235,27 @@ def test_sql_quality_queries_read_the_contract_tables_at_the_ref(env):
     query = con.queries[-1]
     assert query.count("orders FOR VERSION AS OF 42") == 2
     assert "customers FOR VERSION" not in query and "recent FOR VERSION" not in query
+
+
+def test_sql_quality_queries_keep_a_same_named_table_of_another_database_current(env):
+    con = _connect_at_ref(env, "v1", refs={"v1": 42})
+
+    con.raw_sql(
+        "SELECT COUNT(*) FROM orders JOIN archive_db.orders AS archived USING (id) "
+        "JOIN my_database.orders AS qualified USING (id) JOIN other_catalog.my_database.orders AS elsewhere USING (id)"
+    )
+
+    query = con.queries[-1]
+    assert "FROM orders FOR VERSION AS OF 42" in query
+    assert "my_database.orders FOR VERSION AS OF 42 AS qualified" in query
+    assert "archive_db.orders AS archived" in query and "other_catalog.my_database.orders AS elsewhere" in query
+    assert not any("archive_db" in sent or "other_catalog" in sent for sent in con.queries[:-1])
+
+
+def test_a_sql_quality_query_fails_when_another_contract_table_lacks_the_ref(env):
+    con = _connect_at_ref(env, "v1", refs={"v1": 42}, tables=("orders", "customers"))
+
+    with pytest.raises(
+        ValueError, match="The SQL quality rule reads 'customers', which has no tag, branch, or snapshot 'v1'"
+    ):
+        con.raw_sql("SELECT COUNT(*) FROM orders JOIN customers USING (id)")
