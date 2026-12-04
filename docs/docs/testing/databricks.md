@@ -106,4 +106,5 @@ See **[Databricks Notebooks and Jobs](../databricks.md)** for the full walkthrou
 
 - **`Invalid HTTP path`, or the test hangs** — `DATACONTRACT_DATABRICKS_HTTP_PATH` must point at a running SQL warehouse or cluster (check the **Connection details** tab). `import databricks` works without it, but `test` requires it.
 - **`403 Invalid access token`** — the PAT is expired or belongs to a different workspace than `DATACONTRACT_DATABRICKS_SERVER_HOSTNAME`.
+- **`Scopes 'all-apis' are not assigned to the client`**: the service principal's OAuth secret has narrower scopes. Set `DATACONTRACT_DATABRICKS_SCOPES` to one the secret has, such as `sql`; see [OAuth scopes](../reference/databricks.md#oauth-scopes).
 - **`TABLE_OR_VIEW_NOT_FOUND`** — the token's principal lacks `USE CATALOG`/`USE SCHEMA`/`SELECT` privileges on the table.

@@ -60,9 +60,9 @@ schema:
                 function: is_in_list
                 arguments:
                   allowed:
-                    - click
-                    - view
-                    - purchase
+                    - "'click'"
+                    - "'view'"
+                    - "'purchase'"
       - name: interaction_value
         logicalType: integer
         physicalType: integer

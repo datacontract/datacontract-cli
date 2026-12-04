@@ -1,3 +1,5 @@
+import logging
+
 from typer.testing import CliRunner
 
 from datacontract.cli import app
@@ -418,3 +420,54 @@ FROM orders;
 GO
 """.strip()
     assert actual == expected
+
+
+TABLE_VALUED_FUNCTION_CONTRACT = """
+apiVersion: v3.1.0
+kind: DataContract
+id: orders-function
+name: orders-function
+version: 1.0.0
+status: active
+schema:
+  - name: orders_in_window
+    physicalType: table_valued_function
+    customProperties:
+      - property: arguments
+        value:
+          - name: start_ts
+            physicalType: TIMESTAMP
+    properties:
+      - name: order_id
+        logicalType: string
+      - name: created
+        logicalType: timestamp
+"""
+
+
+def test_to_sql_ddl_table_valued_function_bigquery():
+    actual = DataContract(data_contract_str=TABLE_VALUED_FUNCTION_CONTRACT).export("sql", sql_server_type="bigquery")
+    expected = """
+-- Data Contract: orders-function
+-- SQL Dialect: bigquery
+CREATE OR REPLACE TABLE FUNCTION orders_in_window(start_ts TIMESTAMP)
+RETURNS TABLE<order_id STRING, created TIMESTAMP>
+AS (
+  <TODO: function body>
+);
+""".strip()
+    assert actual == expected
+
+
+def test_to_sql_ddl_table_valued_function_is_left_out_for_other_dialects():
+    actual = DataContract(data_contract_str=TABLE_VALUED_FUNCTION_CONTRACT).export("sql", sql_server_type="postgres")
+
+    assert "-- orders_in_window is a BigQuery table function and is not exported for postgres" in actual
+    assert "CREATE" not in actual
+
+
+def test_to_sql_ddl_table_valued_function_warns_to_replace_the_todo(caplog):
+    with caplog.at_level(logging.WARNING):
+        DataContract(data_contract_str=TABLE_VALUED_FUNCTION_CONTRACT).export("sql", sql_server_type="bigquery")
+
+    assert "Please replace the TODO in the exported SQL" in caplog.text

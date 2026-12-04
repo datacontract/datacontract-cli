@@ -163,7 +163,7 @@ Executable rules (`sql`, `library`) run during `test`. All rule types are also t
 - **[dbt](../dbt.md)** — rules become native dbt tests, with `dbt_utils` tests and singular SQL tests for rules that cannot be expressed natively.
 - **[SodaCL](../exports/sodacl.md)** — rules become Soda checks.
 - **[Great Expectations](../exports/great-expectations.md)** — rules become expectations in a suite.
-- **[DQX](../exports/dqx.md)** — rules become Databricks DQX checks.
+- **[DQX](../exports/dqx.md)** — `engine: dqx` rules become a Databricks DQX check file.
 
 ## Inspecting failing rows
 

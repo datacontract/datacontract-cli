@@ -165,6 +165,7 @@ class Config(BaseSettings):
     databricks_client_secret: SecretStr | None = None
     databricks_profile: str | None = None
     databricks_auth_type: str | None = None
+    databricks_scopes: str | None = None
     # overrides for the contract's servers block
     databricks_catalog: str | None = None
     databricks_schema: str | None = None
@@ -687,6 +688,10 @@ class Config(BaseSettings):
 
     def get_databricks_auth_type(self, required: bool = False) -> str | None:
         return self._str_option("databricks_auth_type", required)
+
+    def get_databricks_scopes(self) -> list[str] | None:
+        """The OAuth scopes to request, separated by spaces or commas."""
+        return (self._str_option("databricks_scopes") or "").replace(",", " ").split() or None
 
     def get_databricks_catalog(self, required: bool = False) -> str | None:
         return self._str_option("databricks_catalog", required)

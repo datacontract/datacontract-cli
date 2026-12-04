@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.12] - 2026-12-03
+
 ### Added
-- `datacontract test` on an `athena` server reads Iceberg tables at a tag, branch, or snapshot ID set with `DATACONTRACT_ATHENA_REF`
+- `datacontract test` on an `athena` server reads Iceberg tables at a tag, branch, or snapshot ID set with `DATACONTRACT_ATHENA_REF` (#1882)
+- BigQuery table functions can be imported with `datacontract import bigquery --table-valued-function` or `--include-table-valued-functions`, tested with `datacontract test`, and exported with `datacontract export bigquery` and `export sql` (#1855)
 - `datacontract export protobuf` keeps the field numbers set with the `protoFieldNumber` custom property of a field
 - `datacontract import protobuf` keeps the field numbers in the `protoFieldNumber` custom property, so the protobuf export reproduces them
 - `datacontract breaking --output-format json|yaml`: print compatibility results as JSON or YAML to process them with other tools
@@ -16,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract import openapi` imports Swagger 2.0 documents (#1844 @SreeramaYeshwanthGowd)
 - `datacontract import odata` imports singletons (selected with `--resource`), foreign-key relationships, and complex, collection and enum fields (#1842 @jahlen)
 - `datacontract import` commands that produce `examples` accept `--no-examples` to leave them out (#1843)
+- `datacontract test` against Databricks requests the OAuth scopes set in `DATACONTRACT_DATABRICKS_SCOPES` for a service principal or profile, so it works with an OAuth secret limited to `sql`
 
 ### Changed
 - `datacontract test --tag` also selects the schema and quality checks of a schema or property with a matching tag
@@ -23,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract import odata` writes `entitySet` or `singleton` as the schema `physicalType` instead of the custom properties `odataMetadataUrl` and `odataEntitySet` (#1842 @jahlen)
 
 ### Fixed
+- `datacontract lint --json-schema <url>` fails when the URL does not answer with the schema instead of passing every data contract, and reads a schema from Entropy Data with `ENTROPY_DATA_API_KEY`
+- `datacontract export dqx` skips quality rules it cannot export with a warning instead of failing with `'NoneType' object is not subscriptable`
+- `datacontract export dqx` passes the property to `sql_expression` and other multi-column checks as `columns`
+- `datacontract export dqx` reads DQX checks written as a YAML string, and gives each property its own column when properties share a check through a YAML anchor
 - `datacontract test` checks the constraints and quality rules of nested properties (struct fields and array items) on Dremio servers
 - `datacontract test` reads Trino tables again on a new installation, which failed with `Column 'current_schema' cannot be resolved` since sqlglot 30.36.0
 - `datacontract test` compares the length of a Snowflake `BINARY`, the precision of a `DECFLOAT` and the element type and dimension of a `VECTOR` column with the `physicalType`, instead of failing a `physicalType` that states them

@@ -137,6 +137,18 @@ def test_int_accessor_parses_env_values_and_rejects_garbage(monkeypatch):
         Config.model_construct().get_snowflake_login_timeout()
 
 
+def test_databricks_scopes_accessor_splits_on_spaces_and_commas(monkeypatch):
+    assert Config(databricks_scopes="sql offline_access").get_databricks_scopes() == ["sql", "offline_access"]
+    assert Config(databricks_scopes="sql,offline_access").get_databricks_scopes() == ["sql", "offline_access"]
+    assert Config(databricks_scopes=" sql ,  offline_access ").get_databricks_scopes() == ["sql", "offline_access"]
+
+    monkeypatch.setenv("DATACONTRACT_DATABRICKS_SCOPES", " , ")
+    assert Config.model_construct().get_databricks_scopes() is None
+
+    monkeypatch.delenv("DATACONTRACT_DATABRICKS_SCOPES")
+    assert Config.model_construct().get_databricks_scopes() is None
+
+
 def test_every_field_has_a_typed_accessor():
     for name in Config.model_fields:
         assert callable(getattr(Config, f"get_{name}", None)), f"missing accessor get_{name}"
