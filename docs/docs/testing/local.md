@@ -144,6 +144,19 @@ schema:
         value: A2:K
 ```
 
+A sheet with notes or empty template sections below its table sets the schema's `xlsxStopAtEmpty` custom property to `true`, so the table ends at its first empty row and the rows below it are not read. An empty row inside the table ends it just the same, and the rows below that row go unchecked.
+
+```yaml
+schema:
+  - name: results
+    physicalName: Dose Response Stats
+    customProperties:
+      - property: xlsxRange
+        value: A5:K
+      - property: xlsxStopAtEmpty
+        value: true
+```
+
 The `path` names a single workbook, without a glob. When several schemas share it, each needs its `physicalName`. Formulas are read as the values Excel last stored for them, and the older `.xls` format is not supported.
 
 ## XML files
