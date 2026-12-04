@@ -216,8 +216,8 @@ def connect_ibis(
     if server_type in LINT_ONLY_SERVER_TYPES:
         _unsupported(
             run,
-            f"Server type '{server_type}' is valid in ODCS, but datacontract test cannot connect to it yet. "
-            "The contract still lints and exports; open an issue if you need to test against it.",
+            f"Server type '{server_type}' is valid in ODCS, but datacontract test cannot connect to it yet, so nothing was tested. "
+            "Use datacontract lint to validate the contract.",
         )
     else:
         _unsupported(run, f"Server type {server_type} not yet supported by datacontract CLI")
