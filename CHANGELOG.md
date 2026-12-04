@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract breaking` grades changes to tables and columns named `quality`, `relationships`, `required` or `physicalName` like any other table or column, instead of missing them or failing (#1878 @SreeramaYeshwanthGowd)
 - `datacontract test` and `datacontract export sodacl` read a server `format` in any case, such as `CSV`, like its lower-case spelling (#1877 @SreeramaYeshwanthGowd)
 - `datacontract import databricks` writes `physicalType: view` for views, materialized views and metric views, instead of `table` (#1895 @keithSchumacher)
+- `datacontract import sql` takes the description and tags of each table from its own `CREATE TABLE` statement, instead of giving every table those of the first statement in the file (#1894 @keithSchumacher)
 
 ## [1.2.12] - 2026-12-03
 

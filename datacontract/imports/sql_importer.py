@@ -155,15 +155,13 @@ def import_sql(source: str, import_args: dict = None) -> OpenDataContractStandar
 
             properties.append(prop)
 
-        table_comment_property = find_first(statements, sqlglot.expressions.SchemaCommentProperty)
-
         table_description = None
-        if table_comment_property:
-            table_description = table_comment_property.this.this
-
         table_tags = None
-        table_props = find_first(statements, sqlglot.expressions.Properties)
+        table_props = create.args.get("properties")
         if table_props:
+            table_comment_property = table_props.find(sqlglot.expressions.SchemaCommentProperty)
+            if table_comment_property:
+                table_description = table_comment_property.this.this
             tags = table_props.find(sqlglot.expressions.Tags)
             if tags:
                 table_tags = [str(t) for t in tags.expressions]
@@ -227,10 +225,6 @@ DATABASE_SCHEMA_SERVER_TYPES = ("snowflake", "sqlserver", "postgres", "redshift"
 def find_all(statements: list, *types):
     for statement in statements:
         yield from statement.find_all(*types)
-
-
-def find_first(statements: list, *types):
-    return next(find_all(statements, *types), None)
 
 
 def get_created_location(statements: list, server_type: str, variables: set[str]) -> dict:
