@@ -1,4 +1,40 @@
+import duckdb
+import pytest
+
 from datacontract.data_contract import DataContract
+
+CASE_CONTRACT = """apiVersion: v3.1.0
+kind: DataContract
+id: orders
+version: 1.0.0
+status: active
+servers:
+  - server: local
+    type: local
+    format: {format}
+    path: {path}
+schema:
+  - name: orders
+    properties:
+      - name: order_id
+        logicalType: integer
+      - name: amount
+        logicalType: integer
+        logicalTypeOptions:
+          minimum: 0
+"""
+
+
+@pytest.mark.parametrize("file_format", ["csv", "parquet"])
+def test_a_column_is_matched_regardless_of_case(tmp_path, file_format):
+    path = tmp_path / f"orders.{file_format}"
+    duckdb.sql(f"COPY (SELECT 1 AS ORDER_ID, -500 AS Amount) TO '{path}' (FORMAT {file_format})")
+
+    run = DataContract(data_contract_str=CASE_CONTRACT.format(format=file_format, path=path)).test()
+
+    minimum = next(c for c in run.checks if c.name == "Check that field amount has a minimum of 0")
+    assert minimum.result == "failed", run.pretty()
+    assert minimum.reason == "Actual invalid_count(amount) was 1, expected = 0"
 
 
 def test_csv_optional_field_missing_from_old_data():
