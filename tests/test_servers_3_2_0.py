@@ -50,7 +50,6 @@ def test_a_lint_only_server_type_explains_itself():
     run = DataContract(data_contract_str=contract).test()
 
     print(run.pretty())
-    # none of the checks ran, so the run cannot pass or end as a mere warning
     assert run.result == ResultEnum.error
     reason = next(c.reason for c in run.checks if c.name == "Check that server type is supported")
     assert "teradata" in reason and "valid in ODCS" in reason

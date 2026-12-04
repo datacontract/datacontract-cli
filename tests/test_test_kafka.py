@@ -126,7 +126,6 @@ def test_test_kafka_avro_confluent_without_schema_registry(kafka, monkeypatch):
     run = data_contract.test()
 
     print(run.pretty())
-    # the checks that could not run on undecodable messages are errors
     assert run.result == "error"
     reasons = " ".join(check.reason or "" for check in run.checks)
     assert "Cannot decode the Avro messages" in reasons
