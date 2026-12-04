@@ -3,7 +3,7 @@ import logging
 from typing import List, Optional, Tuple
 
 from databricks.sdk import WorkspaceClient
-from databricks.sdk.service.catalog import ColumnInfo, TableInfo
+from databricks.sdk.service.catalog import ColumnInfo, TableInfo, TableType
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaProperty
 
 from datacontract.config import Config
@@ -145,7 +145,9 @@ def convert_unity_schema(odcs: OpenDataContractStandard, unity_schema: TableInfo
 
     schema_obj = create_schema_object(
         name=table_id,
-        physical_type="view" if unity_schema.table_type and "VIEW" in unity_schema.table_type.value else "table",
+        physical_type="view"
+        if unity_schema.table_type in (TableType.VIEW, TableType.MATERIALIZED_VIEW, TableType.METRIC_VIEW)
+        else "table",
         description=unity_schema.comment,
         properties=properties,
     )
