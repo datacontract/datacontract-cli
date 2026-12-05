@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.12] - 2026-12-03
 
 ### Added
+- `datacontract test` on an `athena` server reads Iceberg tables at a tag, branch, or snapshot ID set with `DATACONTRACT_ATHENA_REF` (#1882)
 - BigQuery table functions can be imported with `datacontract import bigquery --table-valued-function` or `--include-table-valued-functions`, tested with `datacontract test`, and exported with `datacontract export bigquery` and `export sql` (#1855)
 - `datacontract export protobuf` keeps the field numbers set with the `protoFieldNumber` custom property of a field
 - `datacontract import protobuf` keeps the field numbers in the `protoFieldNumber` custom property, so the protobuf export reproduces them

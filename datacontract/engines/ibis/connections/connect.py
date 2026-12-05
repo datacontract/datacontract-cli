@@ -196,7 +196,7 @@ def connect_ibis(
         return _connect_trino(ibis, server, config)
 
     if server_type == "athena":
-        return _connect_athena(ibis, server, config)
+        return _connect_athena(ibis, data_contract, server, run, config)
 
     if server_type == "impala":
         return _connect_impala(ibis, server, config)
@@ -859,7 +859,7 @@ def _sqlserver_access_token(token: str) -> bytes:
     return struct.pack("<i", len(raw)) + raw
 
 
-def _connect_athena(ibis, server: Server, config: Config):
+def _connect_athena(ibis, data_contract: OpenDataContractStandard, server: Server, run: Run, config: Config):
     from datacontract.engines.ibis.connections.athena_patch import apply_athena_compatibility_patch
 
     # regionName is a contract value, so the variable still wins over it
@@ -900,6 +900,13 @@ def _connect_athena(ibis, server: Server, config: Config):
         kwargs["catalog_name"] = catalog
     con = ibis.athena.connect(**kwargs)
     apply_athena_compatibility_patch(con)
+    ref = config.get_athena_ref()
+    if ref:
+        from datacontract.engines.checks.create_checks import to_schema_name
+        from datacontract.engines.ibis.connections.athena_ref import pin_tables_to_ref
+
+        tables = [to_schema_name(schema, "athena") for schema in (data_contract.schema_ if data_contract else []) or []]
+        pin_tables_to_ref(con, ref, tables, schema, catalog or "awsdatacatalog", run)
     return con
 
 
