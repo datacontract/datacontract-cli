@@ -32,7 +32,7 @@ _DIALECT_BY_SERVER_TYPE = {
     "api": "duckdb",
     "iceberg": "duckdb",
     "duckdb": "duckdb",
-    # copied into duckdb
+    # queried through duckdb
     "mysql": "duckdb",
     # spark session backends
     "dataframe": "spark",
