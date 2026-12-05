@@ -90,7 +90,8 @@ class RequiredChangedRule(BreakingChangeRule):
     rule_id = "required-changed"
 
     def evaluate(self, entry: ChangelogEntry, before: dict, after: dict) -> RuleEvaluation | None:
-        if not entry.path.startswith("schema.") or not entry.path.endswith(".required"):
+        owner_and_field = _owner_and_field(entry.path, before, after)
+        if owner_and_field is None or owner_and_field[1] != "required":
             return None
         return RuleEvaluation(self.rule_id, _flag_direction(entry), _change_message("requiredness", entry))
 
@@ -268,9 +269,11 @@ class RelationshipChangedRule(BreakingChangeRule):
     rule_id = "relationship-changed"
 
     def evaluate(self, entry: ChangelogEntry, before: dict, after: dict) -> RuleEvaluation | None:
-        if not entry.path.startswith("schema.") or ".relationships." not in entry.path:
+        owner_and_field = _owner_and_field(entry.path, before, after)
+        if owner_and_field is None or not owner_and_field[1].startswith("relationships."):
             return None
-        owner, _, rest = entry.path.rpartition(".relationships.")
+        owner, field = owner_and_field
+        rest = field.removeprefix("relationships.")
         container = f"{owner}.relationships"
         relationships = {**(_lookup(before, container) or {}), **(_lookup(after, container) or {})}
         # A relationship key may contain dots (customers.id), so match it against the known keys.
@@ -358,9 +361,11 @@ class QualityConstraintRule(BreakingChangeRule):
     )
 
     def evaluate(self, entry: ChangelogEntry, before: dict, after: dict) -> RuleEvaluation | None:
-        if not entry.path.startswith("schema.") or ".quality." not in entry.path:
+        owner_and_field = _owner_and_field(entry.path, before, after)
+        if owner_and_field is None or not owner_and_field[1].startswith("quality."):
             return None
-        quality_path, rule_path = entry.path.rsplit(".quality.", 1)
+        quality_path, field = owner_and_field
+        rule_path = field.removeprefix("quality.")
         name, _, field = rule_path.partition(".")
         old_rule, new_rule = (
             rule if isinstance(rule, dict) else {}
@@ -469,6 +474,43 @@ def _lookup(tree, path: str):
             if found is not None:
                 return found
     return None
+
+
+def _owner_and_field(path: str, before: dict, after: dict) -> tuple[str, str] | None:
+    """The schema, property, items or map key/value object a changelog path belongs to, and the field path below it.
+
+    Walks the contracts instead of searching the path for words like quality, so a table or column
+    named quality, relationships or required is still a table or column. Names may contain dots.
+    """
+    if not path.startswith("schema."):
+        return None
+    nodes = [tree.get("schema") for tree in (before, after)]
+    name = _name_at(nodes, path.removeprefix("schema."))
+    owner, rest = f"schema.{name}", path.removeprefix(f"schema.{name}").removeprefix(".")
+    nodes = [node.get(name) for node in nodes if isinstance(node, dict)]
+    while rest:
+        head, _, tail = rest.partition(".")
+        children = [node.get(head) for node in nodes if isinstance(node, dict)]
+        if head == "properties" and tail:
+            name = _name_at(children, tail)
+            owner, rest = f"{owner}.properties.{name}", tail.removeprefix(name).removeprefix(".")
+            nodes = [child.get(name) for child in children if isinstance(child, dict)]
+        elif head == "items" and tail:
+            owner, rest, nodes = f"{owner}.items", tail, children
+        elif head == "map" and tail.partition(".")[0] in ("key", "value") and tail.partition(".")[2]:
+            side, _, rest = tail.partition(".")
+            owner = f"{owner}.map.{side}"
+            nodes = [child.get(side) for child in children if isinstance(child, dict)]
+        else:
+            break
+    return owner, rest
+
+
+def _name_at(nodes: list, text: str) -> str:
+    """The name ``text`` starts with: the longest matching key of the given dicts, else its first segment."""
+    keys = {str(key) for node in nodes if isinstance(node, dict) for key in node}
+    matches = [key for key in keys if text == key or text.startswith(f"{key}.")]
+    return max(matches, key=len) if matches else text.split(".", 1)[0]
 
 
 def _is_schema_property_path(segments: list[str]) -> bool:

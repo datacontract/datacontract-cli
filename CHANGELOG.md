@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `datacontract test` reads CSV and Parquet columns whose names differ from the contract only in case, instead of passing every check on empty columns (#1875 @SreeramaYeshwanthGowd)
+- `datacontract breaking` grades changes to tables and columns named `quality`, `relationships` or `required` like any other table or column, instead of missing them or failing (#1878 @SreeramaYeshwanthGowd)
 
 ## [1.2.12] - 2026-12-03
 
