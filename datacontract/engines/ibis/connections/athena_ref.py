@@ -62,13 +62,10 @@ def pin_tables_to_ref(con, ref: str, tables: Iterable[str], server_schema: str, 
             run.log_info(f"Reading Athena table {location.name} at {ref} (snapshot {snapshot_ids[key]})")
         return snapshot_ids[key]
 
-    def pin(location: sge.Table, subject: str) -> sge.Table:
-        """The table at the ref's snapshot; ``subject`` opens the message when the table has no such ref."""
-        found = snapshot_id(location)
-        if found is None:
-            raise ValueError(f"{subject} no tag, branch, or snapshot '{ref}' (DATACONTRACT_ATHENA_REF).")
+    def pin(location: sge.Table) -> sge.Table:
         pinned = location.copy()
-        pinned.set("version", sge.Version(this="VERSION", kind="AS OF", expression=sge.Literal.number(found)))
+        version = sge.Literal.number(snapshot_id(location))
+        pinned.set("version", sge.Version(this="VERSION", kind="AS OF", expression=version))
         return pinned
 
     def table_at_ref(name: str, /, *, database=None):
@@ -77,7 +74,7 @@ def pin_tables_to_ref(con, ref: str, tables: Iterable[str], server_schema: str, 
         location = sg.table(name, db=db, catalog=table_catalog, quoted=True)
         if not in_contract(location):
             return current
-        query = sg.select("*").from_(pin(location, f"Table '{name}' has"))
+        query = sg.select("*").from_(pin(location))
         # The snapshot can have other columns than the table has now; the catalog only
         # knows the current types, so a column it no longer has is typed from the result.
         cursor = raw_sql(query.where("1 = 0").sql(con.dialect))
@@ -101,7 +98,7 @@ def pin_tables_to_ref(con, ref: str, tables: Iterable[str], server_schema: str, 
         ctes = {cte.alias_or_name.lower() for cte in tree.find_all(sge.CTE)}
         for location in list(tree.find_all(sge.Table)):
             if in_contract(location) and location.name.lower() not in ctes and not location.args.get("version"):
-                location.replace(pin(location, f"The SQL quality rule reads '{location.name}', which has"))
+                location.replace(pin(location))
         return tree.sql(dialect=dialect)
 
     def sql_at_ref(query: str, /, *, schema=None, dialect=None):
