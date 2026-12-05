@@ -203,6 +203,7 @@ Every option, by its environment variable name and the matching `Config` field. 
 | `DATACONTRACT_DATABRICKS_CLIENT_SECRET` | `databricks_client_secret` | string (secret) |  |
 | `DATACONTRACT_DATABRICKS_PROFILE` | `databricks_profile` | string |  |
 | `DATACONTRACT_DATABRICKS_AUTH_TYPE` | `databricks_auth_type` | string |  |
+| `DATACONTRACT_DATABRICKS_SCOPES` | `databricks_scopes` | string |  |
 | `DATACONTRACT_DATABRICKS_CATALOG` | `databricks_catalog` | string | Overrides `catalog` from the contract's `servers` block |
 | `DATACONTRACT_DATABRICKS_SCHEMA` | `databricks_schema` | string | Overrides `schema` from the contract's `servers` block |
 

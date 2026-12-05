@@ -151,6 +151,7 @@ def _convert_field(field, messages: Dict[str, proto_ast.Message], enums: Dict[st
     simple_type = field.type.split(".")[-1]
     repeated = field.cardinality == proto_ast.FieldCardinality.REPEATED
     required = field.cardinality == proto_ast.FieldCardinality.REQUIRED
+    field_number = {"protoFieldNumber": field.number}
 
     if simple_type in messages:
         nested_properties = _message_properties(messages[simple_type], messages, enums)
@@ -167,6 +168,7 @@ def _convert_field(field, messages: Dict[str, proto_ast.Message], enums: Dict[st
                 physical_type="repeated message",
                 description=f"List of {simple_type}",
                 items=items_prop,
+                custom_properties=field_number,
             )
         return create_property(
             name=field.name,
@@ -174,6 +176,7 @@ def _convert_field(field, messages: Dict[str, proto_ast.Message], enums: Dict[st
             physical_type="message",
             description=f"Nested object of {simple_type}",
             properties=nested_properties,
+            custom_properties=field_number,
         )
 
     if simple_type in enums:
@@ -184,7 +187,7 @@ def _convert_field(field, messages: Dict[str, proto_ast.Message], enums: Dict[st
             physical_type="enum",
             description=f"Enum field {field.name}",
             required=required,
-            custom_properties={"enumValues": enum_values} if enum_values else None,
+            custom_properties={"enumValues": enum_values, **field_number} if enum_values else field_number,
             enum=[EnumValue(value=name, id=str(number)) for name, number in enum_values.items()] or None,
         )
 
@@ -197,6 +200,7 @@ def _convert_field(field, messages: Dict[str, proto_ast.Message], enums: Dict[st
         physical_type=str(type_number) if type_number is not None else simple_type,
         description=f"Field {field.name}",
         required=required,
+        custom_properties=field_number,
     )
 
 

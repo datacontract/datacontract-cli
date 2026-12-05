@@ -1,6 +1,6 @@
 [project]
 name = "datacontract-cli"
-version = "1.2.11"
+version = "1.2.12"
 description = "The datacontract CLI is an open source command-line tool for working with Data Contracts. It uses data contract YAML files to lint the data contract, connect to data sources and execute schema and quality tests, detect breaking changes, and export to different formats. The tool is written in Python. It can be used as a standalone CLI tool, in a CI/CD pipeline, or directly as a Python library."
 license = "MIT"
 readme = "README.md"
@@ -60,7 +60,8 @@ dependencies = [
   "pytz>=2024.1",
   "python-multipart>=0.0.20,<1.0.0",
   "rich>=13.7,<16.0",
-  "sqlglot>=26.6.0,!=30.34.0,<31.0.0",
+  # 30.36.0 quotes current_schema and current_catalog for Trino and Athena, which then read them as columns
+  "sqlglot>=26.6.0,!=30.34.0,<30.36.0",
   "python-dotenv>=1.0.0,<2.0.0",
   "boto3>=1.34.41,<2.0.0",
   "Jinja2>=3.1.5,<4.0.0",
@@ -132,7 +133,8 @@ dataframe = [
 databricks = [
   "ibis-framework[databricks]>=10.0.0,<13.0.0",
   "databricks-sql-connector>=3.7.0,<4.11.0",
-  "databricks-sdk<0.172.0",
+  # Config(scopes=[...]) reaches the OAuth token request from 0.79.0 on.
+  "databricks-sdk>=0.79.0,<0.172.0",
   # ibis's pyspark backend imports packaging, which ibis declares only in its
   # `pyspark` extra — the one deliberately left out above.
   "packaging>=21.3,<27.0",

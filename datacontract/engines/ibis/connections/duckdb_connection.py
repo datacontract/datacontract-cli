@@ -263,16 +263,19 @@ def create_view_with_schema_union(
         create_empty_table = f"""CREATE TABLE "{model_name}" ({", ".join(columns_def)});"""
         con.sql(create_empty_table)
 
-        # Read columns existing in both current data contract and data
-        intersecting_columns = con.sql(f"""SELECT column_name
-            FROM (DESCRIBE SELECT * FROM {read_function}('{model_path}', union_by_name=true, hive_partitioning=1{read_options}))
-            INTERSECT SELECT column_name
-            FROM information_schema.columns
-            WHERE table_name = '{model_name}'""").fetchall()
+        # Like DuckDB's own identifiers, a column in the data answers to its name in any case
+        headers = {
+            row[0].lower(): row[0]
+            for row in con.sql(
+                f"DESCRIBE SELECT * FROM {read_function}('{model_path}', union_by_name=true, hive_partitioning=1{read_options})"
+            ).fetchall()
+        }
+        selected_columns = ", ".join(
+            f"{_quote(headers[name.lower()])} AS {_quote(name)}" for name in converted_types if name.lower() in headers
+        )
 
         # Insert data into table by name, but only columns existing in contract and data
-        if intersecting_columns:
-            selected_columns = ", ".join(f'"{column[0]}"' for column in intersecting_columns)
+        if selected_columns:
             insert_data_sql = f"""INSERT INTO "{model_name}" BY NAME
                 (SELECT {selected_columns} FROM {read_function}('{model_path}', union_by_name=true, hive_partitioning=1{read_options}));"""
             con.sql(insert_data_sql)

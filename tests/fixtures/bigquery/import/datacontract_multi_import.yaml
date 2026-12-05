@@ -60,3 +60,45 @@ schema:
     physicalType: STRING
     description: A simple String field
     logicalType: string
+- name: BQ_Table_Function
+  physicalType: table_valued_function
+  description: This is a test table
+  customProperties:
+  - property: arguments
+    value:
+    - name: start_ts
+      logicalType: timestamp
+      physicalType: TIMESTAMP
+    - name: ids
+      logicalType: array
+      physicalType: ARRAY<STRING>
+    - name: anything
+      physicalType: ANY TYPE
+  logicalType: object
+  physicalName: BQ_Table_Function
+  properties:
+  - name: id
+    physicalType: STRING
+    logicalType: string
+  - name: created
+    physicalType: TIMESTAMP
+    logicalType: timestamp
+  - name: tags
+    logicalType: array
+    items:
+      name: items
+      physicalType: STRING
+      logicalType: string
+  - name: address
+    physicalType: STRUCT
+    logicalType: object
+    properties:
+    - name: city
+      physicalType: STRING
+      logicalType: string
+    - name: zip_codes
+      logicalType: array
+      items:
+        name: items
+        physicalType: INT64
+        logicalType: integer

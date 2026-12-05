@@ -174,6 +174,9 @@ class CheckSpec:
     # check comes from. `test --tag` selects rules by them.
     tags: Optional[List[str]] = None
 
+    # ODCS tags of the enclosing schema and properties; `test --tag` matches them too.
+    scope_tags: Optional[List[str]] = None
+
     # The ODCS quality rule this check comes from, rendered as YAML.
     # None for schema and service level checks, which no rule declared.
     quality_definition: Optional[str] = None

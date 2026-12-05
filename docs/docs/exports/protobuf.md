@@ -71,5 +71,6 @@ schema:
 ### Supported Properties
 
 - **`protoPackageName`** (optional) — The package name for the generated Protobuf file. Defaults to `"example"` if not specified.
+- **`protoFieldNumber`** (optional, on a field) — The protobuf field number, so adding or reordering fields does not renumber the others. Fields without it are numbered by position, skipping the numbers pinned by other fields. It must be a positive integer, unique within its message.
 
 All options: **[`datacontract export protobuf`](../commands/export/protobuf.md)**.

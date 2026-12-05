@@ -241,6 +241,7 @@ def _connect_databricks(ibis, server: Server, run: Run, config: Config):
 
     The OAuth credential providers build their SDK ``Config`` lazily, so token
     exchange happens when the connection is opened rather than while reading env.
+    Methods 2 and 3 request the scopes in ``DATACONTRACT_DATABRICKS_SCOPES``.
     """
     # the config option wins over the contract, like the other server-detail overrides
     host = (
@@ -258,6 +259,10 @@ def _connect_databricks(ibis, server: Server, run: Run, config: Config):
     client_secret = config.get_databricks_client_secret()
     profile = config.get_databricks_profile()
     auth_type = config.get_databricks_auth_type()
+    # None leaves the scopes to the SDK: the profile's own, else all-apis. Databricks
+    # documents that secrets created without scopes keep all-apis, not that they can
+    # also mint the narrower sql, so all-apis stays the default for client secrets.
+    scopes = config.get_databricks_scopes()
 
     if token:
         run.log_info("Connecting to databricks with a personal access token")
@@ -267,13 +272,13 @@ def _connect_databricks(ibis, server: Server, run: Run, config: Config):
         run.log_info("Connecting to databricks with an OAuth service principal (M2M)")
         sdk_host = host if host.startswith("http") else f"https://{host}"
         kwargs["credentials_provider"] = _databricks_credentials_provider(
-            service_principal=True, host=sdk_host, client_id=client_id, client_secret=client_secret
+            service_principal=True, host=sdk_host, client_id=client_id, client_secret=client_secret, scopes=scopes
         )
         return _databricks_connect(ibis, **kwargs)
 
     if profile:
         run.log_info(f"Connecting to databricks with config profile '{profile}'")
-        kwargs["credentials_provider"] = _databricks_credentials_provider(profile=profile)
+        kwargs["credentials_provider"] = _databricks_credentials_provider(profile=profile, scopes=scopes)
         return _databricks_connect(ibis, **kwargs)
 
     if auth_type:

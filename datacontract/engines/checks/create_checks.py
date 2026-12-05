@@ -51,7 +51,7 @@ from datacontract.engines.ibis.native_type import supports_native_type_introspec
 from datacontract.export.duckdb_type_converter import convert_to_duckdb_csv_type
 from datacontract.model.enum_values import get_enum_values
 from datacontract.model.map_type import get_map_key, get_map_value
-from datacontract.model.odcs import is_closed_schema
+from datacontract.model.odcs import is_closed_schema, is_table_valued_function
 from datacontract.model.server import get_server_type
 
 logger = logging.getLogger(__name__)
@@ -120,35 +120,41 @@ def _implied_type(prop: SchemaProperty) -> str | None:
 def _iter_property_paths(
     properties: list[SchemaProperty] | None,
     steps: tuple[str | Hop, ...] = (),
+    tags: tuple[str, ...] = (),
 ):
-    """Yield ``(field, path, property, nested)`` for every property, descending into objects, array items and maps.
+    """Yield ``(field, path, property, nested, tags)`` for every property, descending into objects, array items and
+    maps.
 
-    ``field`` is the property's name as text, ``path`` the steps it is made of.
+    ``field`` is the property's name as text, ``path`` the steps it is made of, and ``tags`` the ODCS tags of the
+    property and of the properties it sits in.
     """
     for prop in properties or []:
         path = (*steps, prop.physicalName or prop.name)
-        yield path_text(path), path, prop, bool(steps)
-        yield from _iter_nested_paths(prop, path)
+        prop_tags = (*tags, *(prop.tags or []))
+        yield path_text(path), path, prop, bool(steps), prop_tags
+        yield from _iter_nested_paths(prop, path, prop_tags)
 
 
-def _iter_nested_paths(prop: SchemaProperty, path: tuple[str | Hop, ...]):
+def _iter_nested_paths(prop: SchemaProperty, path: tuple[str | Hop, ...], tags: tuple[str, ...]):
     prop_type = _property_type(prop)
     if prop_type == "array" and prop.items is not None:
         # The executor turns the array hop into a predicate over the elements
         # instead of a column lookup.
         items = prop.items
         items_path = (*path, Hop.ITEMS)
+        items_tags = (*tags, *(items.tags or []))
         if items.logicalType or items.physicalType or items.properties or _constrains_values(items):
-            yield path_text(items_path), items_path, items, True
-        yield from _iter_nested_paths(items, items_path)
+            yield path_text(items_path), items_path, items, True, items_tags
+        yield from _iter_nested_paths(items, items_path, items_tags)
     elif prop_type == "map":
         for hop, definition in ((Hop.KEY, get_map_key(prop)), (Hop.VALUE, get_map_value(prop))):
             if definition is not None:
                 hop_path = (*path, hop)
-                yield path_text(hop_path), hop_path, definition, True
-                yield from _iter_nested_paths(definition, hop_path)
+                hop_tags = (*tags, *(definition.tags or []))
+                yield path_text(hop_path), hop_path, definition, True, hop_tags
+                yield from _iter_nested_paths(definition, hop_path, hop_tags)
     elif prop.properties and prop_type in ("object", None):
-        yield from _iter_property_paths(prop.properties, path)
+        yield from _iter_property_paths(prop.properties, path, tags)
 
 
 def _constrains_values(prop: SchemaProperty) -> bool:
@@ -294,6 +300,7 @@ def _to_schema_checks(
     checks: List[CheckSpec] = []
     server_type = get_server_type(server) if server is not None else None
     model = to_schema_name(schema_object, server_type)
+    is_function = is_table_valued_function(schema_object)
     properties = schema_object.properties or []
     check_types = is_check_types(server)
     uses_raw_view = (
@@ -332,7 +339,7 @@ def _to_schema_checks(
             )
         )
 
-    for field, path, prop, nested in _iter_property_paths(properties):
+    for field, path, prop, nested, prop_tags in _iter_property_paths(properties):
         first_check = len(checks)
         # ODCS physicalName is the real column; mirror to_schema_name at field level.
 
@@ -618,12 +625,15 @@ def _to_schema_checks(
             )
 
         if prop.quality:
-            checks.extend(_quality_checks(model, field, prop.quality, server, variables, custom_quality_checks, path))
+            checks.extend(
+                _quality_checks(model, field, prop.quality, server, variables, custom_quality_checks, path, is_function)
+            )
 
         # A check the server cannot run is reported, not dropped.
         for check in checks[first_check:]:
             check.path = path
             check.value_type = prop_type
+            check.scope_tags = list(prop_tags)
             if check.preset_result == "warning":
                 # An unrunnable rule keeps its own, more specific reason.
                 continue
@@ -680,8 +690,14 @@ def _to_schema_checks(
         )
 
     if schema_object.quality:
-        checks.extend(_quality_checks(model, None, schema_object.quality, server, variables, custom_quality_checks))
+        checks.extend(
+            _quality_checks(
+                model, None, schema_object.quality, server, variables, custom_quality_checks, is_function=is_function
+            )
+        )
 
+    for check in checks:
+        check.scope_tags = [*(schema_object.tags or []), *(check.scope_tags or [])] or None
     return checks
 
 
@@ -711,6 +727,10 @@ def _relationship_checks(
             return None if prop is None else prop.physicalName or prop.name
 
         columns = [physical(properties, name) for name in source_names]
+        scope_tags = [
+            *(schema_object.tags or []),
+            *(tag for prop in properties if prop.name in source_names for tag in prop.tags or []),
+        ] or None
         referenced = [
             physical(target_schema.properties, part[-1])
             if target_schema is not None and part[0] == target_schema.name
@@ -744,6 +764,7 @@ def _relationship_checks(
                     metric=MetricType.UNSUPPORTED,
                     preset_result="warning",
                     preset_reason=f"The relationship from {label} to {target_label} is not checked: {cause}.",
+                    scope_tags=scope_tags,
                 )
             )
             continue
@@ -769,6 +790,7 @@ def _relationship_checks(
                 columns=columns,
                 referenced_model=referenced_model,
                 referenced_columns=referenced,
+                scope_tags=scope_tags,
             )
         )
     return checks
@@ -877,10 +899,13 @@ def _quality_checks(
     variables: Optional[Mapping[str, str]] = None,
     custom_quality_checks: Optional[CustomQualityChecks] = None,
     path: tuple[str | Hop, ...] = (),
+    is_function: bool = False,
 ) -> List[CheckSpec]:
     checks: List[CheckSpec] = []
     for count, quality in enumerate(quality_list):
-        rule_checks = _quality_rule_checks(model, field, quality, count, server, variables, custom_quality_checks, path)
+        rule_checks = _quality_rule_checks(
+            model, field, quality, count, server, variables, custom_quality_checks, path, is_function
+        )
         # Every check keeps a link back to the rule that declared it, so that
         # `test --quality-id` / `test --tag` can select it.
         for check in rule_checks:
@@ -981,6 +1006,7 @@ def _quality_rule_checks(
     variables: Optional[Mapping[str, str]] = None,
     custom_quality_checks: Optional[CustomQualityChecks] = None,
     path: tuple[str | Hop, ...] = (),
+    is_function: bool = False,
 ) -> List[CheckSpec]:
     """The checks of a single ODCS quality rule (``count`` is its index in the list)."""
     if quality.type == "custom" and quality.engine == "soda" and quality.implementation:
@@ -1074,6 +1100,9 @@ def _quality_rule_checks(
                     preset_reason=_array_item_reason(path),
                 )
             ]
+        if is_function and placeholder_pattern(("model", "table", "object")).search(quality.query or ""):
+            reason = "The query reads the model, which for a table function is its name, not the rows it returns."
+            return _unexecuted_check(check_key, check_type, model, field, quality, reason)
         threshold = to_threshold(quality)
         query = prepare_query(quality.query, model, path, server)
         if query is None:

@@ -1,0 +1,82 @@
+{
+  "routineReference": {
+    "projectId": "bigquery-test-423213",
+    "datasetId": "test_dataset",
+    "routineId": "BQ_Table_Function"
+  },
+  "routineType": "TABLE_VALUED_FUNCTION",
+  "language": "SQL",
+  "description": "This is a test table",
+  "arguments": [
+    {
+      "name": "start_ts",
+      "dataType": {
+        "typeKind": "TIMESTAMP"
+      }
+    },
+    {
+      "name": "ids",
+      "dataType": {
+        "typeKind": "ARRAY",
+        "arrayElementType": {
+          "typeKind": "STRING"
+        }
+      }
+    },
+    {
+      "name": "anything",
+      "argumentKind": "ANY_TYPE"
+    }
+  ],
+  "returnTableType": {
+    "columns": [
+      {
+        "name": "id",
+        "type": {
+          "typeKind": "STRING"
+        }
+      },
+      {
+        "name": "created",
+        "type": {
+          "typeKind": "TIMESTAMP"
+        }
+      },
+      {
+        "name": "tags",
+        "type": {
+          "typeKind": "ARRAY",
+          "arrayElementType": {
+            "typeKind": "STRING"
+          }
+        }
+      },
+      {
+        "name": "address",
+        "type": {
+          "typeKind": "STRUCT",
+          "structType": {
+            "fields": [
+              {
+                "name": "city",
+                "type": {
+                  "typeKind": "STRING"
+                }
+              },
+              {
+                "name": "zip_codes",
+                "type": {
+                  "typeKind": "ARRAY",
+                  "arrayElementType": {
+                    "typeKind": "INT64"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "definitionBody": "SELECT id, created, tags, address FROM test_dataset.orders WHERE created >= start_ts"
+}
