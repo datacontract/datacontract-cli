@@ -1,4 +1,5 @@
 from datacontract.data_contract import DataContract
+from datacontract.model.run import Check, Run
 
 CONTRACT = """
 apiVersion: v3.0.2
@@ -33,6 +34,29 @@ def test_metadata_only_run_reports_one_engine_throughout():
     run = DataContract(data_contract_str=CONTRACT, metadata_only=True).test()
     assert {check.engine for check in run.checks} == {"datacontract-cli"}
     assert any(check.result == "skipped" for check in run.checks)
+
+
+def test_checks_after_an_unsupported_format_are_skipped_behind_its_error():
+    # The format is not supported in upper case, so no check gets to read the data
+    run = DataContract(data_contract_str=CONTRACT.replace("format: parquet", "format: PARQUET")).test()
+
+    assert run.result == "error"
+    errors = [(check.name, check.reason) for check in run.checks if check.result == "error"]
+    assert errors == [("Check that server type is supported", "Format PARQUET not yet supported by datacontract CLI")]
+    unrun = [check for check in run.checks if check.result != "error"]
+    assert unrun and {(check.result, check.reason) for check in unrun} == {
+        ("skipped", "Skipped after an error in this run.")
+    }
+
+
+def test_a_check_that_did_not_run_without_an_error_is_one():
+    run = Run.create_run()
+    run.checks.append(Check(type="field_is_present", name="Check that field 'id' is present"))
+
+    run.finish()
+
+    assert run.result == "error"
+    assert (run.checks[0].result, run.checks[0].reason) == ("error", "This check did not run.")
 
 
 def test_missing_file_is_reported_by_the_cli_itself():
