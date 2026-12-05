@@ -1,4 +1,8 @@
+import json
+
+import pytest
 import yaml
+from databricks.sdk.service.catalog import TableType
 from typer.testing import CliRunner
 
 from datacontract.cli import app
@@ -124,3 +128,30 @@ def test_unity_stays_available_but_is_hidden_from_help():
     assert "databricks" in help_output
     assert "unity" not in help_output
     assert CliRunner().invoke(app, ["import", "unity", "--source", SOURCE]).exit_code == 0
+
+
+@pytest.mark.parametrize(
+    "table_type, physical_type",
+    [
+        (TableType.MANAGED, "table"),
+        (TableType.EXTERNAL, "table"),
+        (TableType.MANAGED_SHALLOW_CLONE, "table"),
+        (TableType.EXTERNAL_SHALLOW_CLONE, "table"),
+        (TableType.STREAMING_TABLE, "table"),
+        (TableType.FOREIGN, "table"),
+        (TableType.VIEW, "view"),
+        (TableType.MATERIALIZED_VIEW, "view"),
+        (TableType.METRIC_VIEW, "view"),
+    ],
+    ids=lambda value: getattr(value, "value", value),
+)
+def test_import_unity_physical_type_follows_the_table_type(tmp_path, table_type, physical_type):
+    with open(SOURCE) as file:
+        unity_table = json.load(file)
+    unity_table["table_type"] = table_type.value
+    source = tmp_path / "unity_table_schema.json"
+    source.write_text(json.dumps(unity_table))
+
+    result = DataContract.import_from_source("databricks", str(source))
+
+    assert result.schema_[0].physicalType == physical_type
