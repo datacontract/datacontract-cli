@@ -80,7 +80,7 @@ def pin_tables_to_ref(con, ref: str, tables: Iterable[str], server_schema: str, 
         query = sg.select("*").from_(pin(location, f"Table '{name}' has"))
         # The snapshot can have other columns than the table has now; the catalog only
         # knows the current types, so a column it no longer has is typed from the result.
-        cursor = raw_sql(query.limit(0).sql(con.dialect))
+        cursor = raw_sql(query.where("1 = 0").sql(con.dialect))
         try:
             description = cursor.description
         finally:
