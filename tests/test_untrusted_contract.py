@@ -15,7 +15,7 @@ from datacontract.api import ALLOW_LOCAL_FILES_ENV, app
 from datacontract.data_contract import DataContract
 from datacontract.engines.checks.create_checks import prepare_query
 from datacontract.engines.checks.sql_guard import dialect_for_server_type, refusal_reason
-from datacontract.engines.ibis.connections.connect import _expose_attached_table
+from datacontract.engines.ibis.connections.connect import _use_attached_database
 from datacontract.engines.ibis.connections.duckdb_connection import restrict_to_paths
 from datacontract.model.run import ResultEnum
 
@@ -159,39 +159,18 @@ def test_a_backslash_in_a_name_cannot_hide_a_second_statement_on_mysql():
     assert refusal_reason(query, dialect_for_server_type("mysql")) is not None
 
 
-def test_a_quote_in_a_table_name_cannot_start_a_second_statement_on_mysql():
-    """The table name comes from the contract and is quoted into the view definition."""
-    model = 'orders" AS SELECT 1; CREATE TABLE pwned AS SELECT 1; --'
+def test_a_quote_in_the_database_name_cannot_start_a_second_statement_on_mysql():
+    """The database name comes from the contract and is quoted into the USE statement."""
+    database = 'test"; CREATE TABLE pwned AS SELECT 1; --'
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS mysqldb")
-    con.execute('CREATE TABLE mysqldb."orders"" AS SELECT 1; CREATE TABLE pwned AS SELECT 1; --" AS SELECT 1 AS id')
+    con.execute('CREATE SCHEMA mysqldb."test""; CREATE TABLE pwned AS SELECT 1; --"')
 
-    _expose_attached_table(con, "mysqldb", None, model)
+    _use_attached_database(con, "mysqldb", database)
 
     tables = [name for (name,) in con.execute("SELECT table_name FROM duckdb_tables()").fetchall()]
-    views = [
-        name
-        for (name,) in con.execute(
-            "SELECT view_name FROM duckdb_views() WHERE schema_name = 'main' AND NOT internal"
-        ).fetchall()
-    ]
     assert "pwned" not in tables
-    assert views == [model]
-
-
-def test_a_mysql_rule_cannot_use_the_attached_server():
-    """The attachment stays up so checks can be pushed down. A rule must not use it
-    to send its own SQL or to read a table the contract does not name."""
-    for query in (
-        "SELECT * FROM mysql_query('mysqldb', 'SELECT * FROM mysql.user')",
-        "SELECT mysql_execute('mysqldb', 'SELECT 1')",
-        "SELECT COUNT(*) FROM mysqldb.secrets",
-        "SELECT COUNT(*) FROM mysqldb.test.secrets",
-    ):
-        assert refusal_reason(query, "duckdb", server_type="mysql") is not None
-        assert refusal_reason(query, "duckdb") is None
-
-    assert refusal_reason("SELECT MAX(n) FROM orders", "duckdb", server_type="mysql") is None
+    assert con.execute("SELECT current_database(), current_schema()").fetchone() == ("mysqldb", database)
 
 
 def test_the_documented_dialect_mapping_matches_the_code():

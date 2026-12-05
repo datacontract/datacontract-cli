@@ -118,7 +118,7 @@ schema:
 
 
 def test_a_check_does_not_copy_the_mysql_table(start_mysql_container, monkeypatch):
-    """A MAX and a filtered count read only column n from MySQL, and the count sends its filter."""
+    """A MAX and a filtered count run on MySQL, and neither reads column label."""
     monkeypatch.setenv("DATACONTRACT_MYSQL_USERNAME", mysql_container.username)
     monkeypatch.setenv("DATACONTRACT_MYSQL_PASSWORD", mysql_container.password)
     _seed_bulk_orders()
@@ -130,7 +130,8 @@ def test_a_check_does_not_copy_the_mysql_table(start_mysql_container, monkeypatc
     ]
     assert data_sql
     assert not any("label" in sql.lower() for sql in data_sql), data_sql
-    assert any(_has_filter(sql, "n < 0") for sql in data_sql), data_sql
+    assert any("max(" in _compact(sql) for sql in data_sql), data_sql
+    assert any("count(*)" in _compact(sql) and _has_filter(sql, "n < 0") for sql in data_sql), data_sql
 
 
 def _run_bulk_contract():
@@ -225,6 +226,10 @@ def _root_connection():
     )
 
 
+def _compact(sql: str) -> str:
+    return " ".join(sql.lower().replace("`", "").replace('"', "").split())
+
+
 def _has_filter(sql: str, condition: str) -> bool:
-    compact = " ".join(sql.lower().replace("`", "").replace('"', "").split())
+    compact = _compact(sql)
     return " where " in compact and condition in compact

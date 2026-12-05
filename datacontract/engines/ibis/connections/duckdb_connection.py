@@ -714,8 +714,8 @@ def _attach_mysql(
     """ATTACH MySQL as ``mysqldb``, read-only.
 
     The password goes in a secret, as DuckDB echoes the ATTACH string in its errors.
-    Read-only so a check cannot change the server. The catalog stays attached:
-    views over it push columns and filters to MySQL.
+    Read-only so a check cannot change the server. The catalog stays attached
+    while the checks run, so DuckDB can push them down to MySQL.
     """
     _wait_for_mysql_greeting(host, port, connect_timeout)
     parts = [f"host={host}", f"port={port}", f"user={user}"]
