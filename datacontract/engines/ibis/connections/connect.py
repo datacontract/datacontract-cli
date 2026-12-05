@@ -1094,9 +1094,9 @@ def _unsupported(run: Run, reason: str):
         Check(
             type="general",
             name="Check that server type is supported",
-            result=ResultEnum.warning,
+            result=ResultEnum.error,
             reason=reason,
             engine="datacontract-cli",
         )
     )
-    run.log_warn(reason)
+    run.log_error(reason)
