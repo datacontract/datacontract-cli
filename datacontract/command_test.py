@@ -1,10 +1,8 @@
 import json
 from enum import Enum
 from pathlib import Path
-from uuid import uuid4
 
 import typer
-from rich.markup import escape
 from typing_extensions import Annotated
 
 from datacontract.cli import (
@@ -24,7 +22,6 @@ from datacontract.cli import (
 from datacontract.config import cli_config
 from datacontract.data_contract import DataContract
 from datacontract.lint.resolve import resolve_data_contract
-from datacontract.model.run import Run
 from datacontract.output.output_format import OutputFormat
 from datacontract.output.test_results_writer import write_test_result
 
@@ -229,6 +226,10 @@ def test(
         console.print("[red]Use either --filter or --filters, not both.[/red]")
         raise typer.Exit(code=1)
 
+    if output and server == "all":
+        console.print("Error: --output cannot be used with --server all (results would overwrite each other).")
+        raise typer.Exit(code=1)
+
     output_format = resolve_output_format(output_format, output)
 
     console.print(f"Testing {location}")
@@ -236,8 +237,11 @@ def test(
     data_contract = None
     servers = [server]
     if server == "all":
-        data_contract = resolve_data_contract(location, schema_location=schema, config=config)
-        servers = [item.server for item in data_contract.servers or []] or [None]
+        try:
+            data_contract = resolve_data_contract(location, schema_location=schema, config=config)
+            servers = [item.server for item in data_contract.servers or []] or [None]
+        except Exception:
+            servers = [None]
 
     test_options = dict(
         config=config,
@@ -258,49 +262,24 @@ def test(
         metadata_only=metadata_only,
         dry_run=dry_run,
     )
-    runs = [DataContract(server=name, **test_options).test() for name in servers]
-    run = runs[0]
-    if len(runs) > 1:
-        console.print("Servers: " + ", ".join(escape(name) for name in servers))
-        run = _combine_server_runs(servers, runs)
-    if logs:
-        _print_logs(run)
-    if data_contract is None:
+    should_fail = False
+    for name in servers:
+        run = DataContract(server=name, **test_options).test()
+        if logs:
+            _print_logs(run)
+        if data_contract is None and server != "all":
+            try:
+                data_contract = resolve_data_contract(location, schema_location=schema, config=cli_config())
+            except Exception:
+                pass
         try:
-            data_contract = resolve_data_contract(location, schema_location=schema, config=cli_config())
-        except Exception:
-            pass
-    publish_failures = [result for result in runs if result.publish_succeeded is False]
-    try:
-        write_test_result(run, console, output_format, output, data_contract)
-    finally:
-        for result in publish_failures:
-            _print_publish_failure(result)
-    if publish_failures:
+            write_test_result(run, console, output_format, output, data_contract)
+        except typer.Exit:
+            should_fail = True
+        finally:
+            # Publish messages are otherwise only logged, which is suppressed without --debug.
+            if run.publish_succeeded is False:
+                _print_publish_failure(run, server=(run.server or name) if server == "all" else None)
+                should_fail = True
+    if should_fail:
         raise typer.Exit(code=1)
-
-
-def _combine_server_runs(servers: list[str], runs: list[Run]) -> Run:
-    # Keep one output file in the requested format, with distinct check keys for each server.
-    checks = [
-        check.model_copy(
-            update={
-                "name": f"{server}: {check.name or check.type}",
-                "key": f"{server}: {check.key or check.id or index}",
-            }
-        )
-        for server, run in zip(servers, runs)
-        for index, check in enumerate(run.checks)
-    ]
-    report = next((run for run in runs if run.dataContractId), runs[0]).model_copy(
-        update={
-            "runId": uuid4(),
-            "server": None,
-            "timestampStart": runs[0].timestampStart,
-            "timestampEnd": runs[-1].timestampEnd,
-            "checks": checks,
-            "logs": [log for run in runs for log in run.logs],
-        }
-    )
-    report.calculate_result()
-    return report

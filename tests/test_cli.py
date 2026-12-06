@@ -45,19 +45,12 @@ def test_test_schema_name_option_in_help():
     assert "--schema-name" in plain_output
 
 
-@pytest.mark.parametrize(
-    ("servers", "selection", "exit_code", "reported_server"),
-    [
-        (("staging", "production"), None, 0, "staging"),
-        (("staging", "production"), "production", 1, "production"),
-        (("staging", "production"), "all", 1, None),
-        (("production", "staging"), "all", 1, None),
-        (("staging",), "all", 0, "staging"),
-    ],
-)
-def test_server_selection(tmp_path, servers, selection, exit_code, reported_server):
-    for name, amount in (("staging", 500), ("production", -500)):
-        (tmp_path / f"{name}.csv").write_text(f"amount\n{amount}\n", encoding="utf-8")
+def _write_multi_server_contract(tmp_path, servers: tuple[str, ...], amounts: dict[str, int] | None = None) -> Path:
+    server_amounts = {"staging": 500, "production": -500}
+    if amounts:
+        server_amounts.update(amounts)
+    for name in servers:
+        (tmp_path / f"{name}.csv").write_text(f"amount\n{server_amounts[name]}\n", encoding="utf-8")
     contract = tmp_path / "contract.yaml"
     contract.write_text(
         yaml.safe_dump(
@@ -84,6 +77,18 @@ def test_server_selection(tmp_path, servers, selection, exit_code, reported_serv
         ),
         encoding="utf-8",
     )
+    return contract
+
+
+@pytest.mark.parametrize(
+    ("selection", "exit_code", "reported_server"),
+    [
+        (None, 0, "staging"),
+        ("production", 1, "production"),
+    ],
+)
+def test_server_selection(tmp_path, selection, exit_code, reported_server):
+    contract = _write_multi_server_contract(tmp_path, ("staging", "production"))
     report_path = tmp_path / "results.json"
     args = ["test", str(contract), "--output", str(report_path)]
     if selection is not None:
@@ -93,12 +98,100 @@ def test_server_selection(tmp_path, servers, selection, exit_code, reported_serv
     assert result.exit_code == exit_code, result.output
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["server"] == reported_server
-    if selection == "all" and len(servers) > 1:
-        assert any(check["name"].startswith("staging: ") and check["result"] == "passed" for check in report["checks"])
-        assert any(
-            check["name"].startswith("production: ") and check["result"] == "failed" for check in report["checks"]
-        )
-        assert len({check["key"] for check in report["checks"]}) == len(report["checks"])
+
+
+@pytest.mark.parametrize(
+    ("servers", "exit_code"),
+    [
+        (("staging", "production"), 1),
+        (("production", "staging"), 1),
+        (("staging",), 0),
+    ],
+)
+def test_server_all_tests_every_server(tmp_path, servers, exit_code):
+    contract = _write_multi_server_contract(tmp_path, servers)
+    result = runner.invoke(app, ["test", str(contract), "--server", "all"])
+
+    assert result.exit_code == exit_code, result.output
+    positions = [result.output.index(f"Server: {name} (") for name in servers]
+    assert positions == sorted(positions)
+    assert "Data contract is valid." in result.output
+    if "production" in servers:
+        assert "Data contract is invalid, found the following errors:" in result.output
+
+
+def test_server_all_keeps_failures_separate_per_server(tmp_path):
+    contract = _write_multi_server_contract(
+        tmp_path, ("staging", "production"), amounts={"staging": -100, "production": -500}
+    )
+    result = runner.invoke(app, ["test", str(contract), "--server", "all"])
+
+    assert result.exit_code == 1, result.output
+    assert "Server: staging (" in result.output
+    assert "Server: production (" in result.output
+    assert result.output.count("Data contract is invalid, found the following errors:") == 2
+    assert "2 checks on amount" not in result.output
+
+
+def test_server_all_rejects_output(tmp_path):
+    contract = _write_multi_server_contract(tmp_path, ("staging", "production"))
+    report_path = tmp_path / "results.json"
+    result = runner.invoke(app, ["test", str(contract), "--server", "all", "--output", str(report_path)])
+
+    assert result.exit_code == 1
+    assert "--output cannot be used with --server all" in result.output
+    assert not report_path.exists()
+
+
+def test_server_all_invalid_contract_reports_validation_failure(tmp_path):
+    contract = tmp_path / "invalid.yaml"
+    contract.write_text("apiVersion: v3.1.0\nkind: DataContract\n", encoding="utf-8")
+    result = runner.invoke(app, ["test", str(contract), "--server", "all"])
+
+    assert result.exit_code == 1
+    assert "Data contract is invalid, found the following errors:" in result.output
+
+
+def test_server_all_without_servers_configured(tmp_path):
+    contract = tmp_path / "no-servers.yaml"
+    contract.write_text(
+        "apiVersion: v3.1.0\nkind: DataContract\nid: no-servers\nversion: 1.0.0\nstatus: draft\n"
+        "schema:\n  - name: orders\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["test", str(contract), "--server", "all"])
+
+    assert result.exit_code == 0, result.output
+    assert "Data contract has warnings" in result.output
+
+
+def test_server_all_publish_failure_names_server(tmp_path, monkeypatch):
+    for var in ("ENTROPY_DATA_API_KEY", "DATAMESH_MANAGER_API_KEY", "DATACONTRACT_MANAGER_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    contract = _write_multi_server_contract(tmp_path, ("staging", "production"), amounts={"production": 500})
+    result = runner.invoke(
+        app,
+        [
+            "test",
+            str(contract),
+            "--server",
+            "all",
+            "--publish",
+            "https://api.entropy-data.com/api/test-results",
+        ],
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "Server staging: Failed publishing test results." in result.output
+    assert "Server production: Failed publishing test results." in result.output
+
+
+def test_ci_server_option_in_help():
+    result = runner.invoke(app, ["ci", "--help"], env={"COLUMNS": "200"})
+    assert result.exit_code == 0
+    plain_output = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+    assert "first configured server" in plain_output
+    assert "all servers (default)" not in plain_output
 
 
 def test_loads_env_file_from_current_working_directory(tmp_path, monkeypatch):
