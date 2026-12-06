@@ -123,6 +123,7 @@ class Config(BaseSettings):
     connect_timeout: int | None = None
 
     # athena (credentials come from the s3_* options)
+    athena_ref: str | None = None
     # overrides for the contract's servers block
     athena_catalog: str | None = None
     athena_schema: str | None = None
@@ -602,6 +603,9 @@ class Config(BaseSettings):
 
     def get_athena_workgroup(self, required: bool = False) -> str | None:
         return self._str_option("athena_workgroup", required)
+
+    def get_athena_ref(self, required: bool = False) -> str | None:
+        return self._str_option("athena_ref", required)
 
     # --- azure ---
     def get_azure_connection_string(self, required: bool = False) -> str | None:
