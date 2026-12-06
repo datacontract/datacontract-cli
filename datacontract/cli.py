@@ -292,15 +292,16 @@ def _print_logs(run, out=None):
         out.print(log.timestamp.strftime("%y-%m-%d %H:%M:%S"), log.level.ljust(5), log.message)
 
 
-def _print_publish_failure(run, out=None):
+def _print_publish_failure(run, out=None, server: str | None = None):
     """Surface the publish log messages on the console; logging is suppressed without --debug."""
     if out is None:
         out = console
+    prefix = f"Server {server}: " if server else ""
     for log in run.logs:
         if log.level in ("WARN", "ERROR") and "publish" in log.message.lower():
             color = "red" if log.level == "ERROR" else "yellow"
             # highlight=False: render as prose, not rich's code-like repr highlighting.
-            out.print(f"[{color}]{escape(log.message)}[/{color}]", highlight=False)
+            out.print(f"[{color}]{escape(prefix + log.message)}[/{color}]", highlight=False)
 
 
 def _parse_enum_csv(

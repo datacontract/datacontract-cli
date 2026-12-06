@@ -47,12 +47,9 @@ def ci(
     server: Annotated[
         str,
         typer.Option(
-            help="The server configuration to run the schema and quality tests. "
-            "Use the key of the server object in the data contract yaml file "
-            "to refer to a server, e.g., `production`, or `all` for all "
-            "servers (default)."
+            help="The server name to test, e.g., `production`. If omitted, tests the first configured server."
         ),
-    ] = "all",
+    ] = None,
     publish: Annotated[str, typer.Option(help="The url to publish the results after the test.")] = None,
     output: Annotated[
         Path,

@@ -104,12 +104,10 @@ def test(
     server: Annotated[
         str,
         typer.Option(
-            help="The server configuration to run the schema and quality tests. "
-            "Use the key of the server object in the data contract yaml file "
-            "to refer to a server, e.g., `production`, or `all` for all "
-            "servers (default)."
+            help="The server name to test, e.g., `production`, or `all` to test every server. "
+            "If omitted, tests the first configured server."
         ),
-    ] = "all",
+    ] = None,
     schema_name: Annotated[
         str,
         typer.Option(help="Which schema to test, e.g., `orders`, or `all` for all schemas (default)."),
@@ -228,18 +226,29 @@ def test(
         console.print("[red]Use either --filter or --filters, not both.[/red]")
         raise typer.Exit(code=1)
 
+    if output and server == "all":
+        console.print("Error: --output cannot be used with --server all (results would overwrite each other).")
+        raise typer.Exit(code=1)
+
     output_format = resolve_output_format(output_format, output)
 
     console.print(f"Testing {location}")
+    config = config_with_custom_quality_checks(custom_quality_checks)
+    data_contract = None
+    servers = [server]
     if server == "all":
-        server = None
-    run = DataContract(
-        config=config_with_custom_quality_checks(custom_quality_checks),
+        try:
+            data_contract = resolve_data_contract(location, schema_location=schema, config=config)
+            servers = [item.server for item in data_contract.servers or []] or [None]
+        except Exception:
+            servers = [None]
+
+    test_options = dict(
+        config=config,
         data_contract_file=location,
         schema_location=schema,
         publish_test_results=publish_test_results,
         publish_url=publish,
-        server=server,
         schema_name=schema_name,
         ssl_verification=ssl_verification,
         check_categories=check_categories,
@@ -252,18 +261,25 @@ def test(
         filters=parsed_filters,
         metadata_only=metadata_only,
         dry_run=dry_run,
-    ).test()
-    if logs:
-        _print_logs(run)
-    try:
-        data_contract = resolve_data_contract(location, schema_location=schema, config=cli_config())
-    except Exception:
-        data_contract = None
-    try:
-        write_test_result(run, console, output_format, output, data_contract)
-    finally:
-        # Publish messages are otherwise only logged, which is suppressed without --debug.
-        if run.publish_succeeded is False:
-            _print_publish_failure(run)
-    if run.publish_succeeded is False:
+    )
+    should_fail = False
+    for name in servers:
+        run = DataContract(server=name, **test_options).test()
+        if logs:
+            _print_logs(run)
+        if data_contract is None and server != "all":
+            try:
+                data_contract = resolve_data_contract(location, schema_location=schema, config=cli_config())
+            except Exception:
+                pass
+        try:
+            write_test_result(run, console, output_format, output, data_contract)
+        except typer.Exit:
+            should_fail = True
+        finally:
+            # Publish messages are otherwise only logged, which is suppressed without --debug.
+            if run.publish_succeeded is False:
+                _print_publish_failure(run, server=(run.server or name) if server == "all" else None)
+                should_fail = True
+    if should_fail:
         raise typer.Exit(code=1)
