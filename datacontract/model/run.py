@@ -238,14 +238,11 @@ class Run(BaseModel):
         self.timestampEnd = datetime.now(timezone.utc)
         if not self.dryRun:
             # Checks are registered up front and stay unset when they never run.
-            # After an error they are skipped, so that error shows as the cause.
             has_error = any(check.result == ResultEnum.error for check in self.checks)
             for check in self.checks:
                 if check.result is None:
                     check.result = ResultEnum.skipped if has_error else ResultEnum.error
-                    check.reason = check.reason or (
-                        "Skipped after an error in this run." if has_error else "This check did not run."
-                    )
+                    check.reason = "Skipped after an error in this run." if has_error else "This check did not run."
         self.calculate_result()
 
     def calculate_result(self):
