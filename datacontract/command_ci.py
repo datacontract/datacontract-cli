@@ -7,7 +7,6 @@ from rich.console import Console
 from typing_extensions import Annotated
 
 from datacontract.cli import (
-    _print_logs,
     _print_publish_failure,
     app,
     config_with_custom_quality_checks,
@@ -47,12 +46,9 @@ def ci(
     server: Annotated[
         str,
         typer.Option(
-            help="The server configuration to run the schema and quality tests. "
-            "Use the key of the server object in the data contract yaml file "
-            "to refer to a server, e.g., `production`, or `all` for all "
-            "servers (default)."
+            help="The server name to test, e.g., `production`. If omitted, tests the first configured server."
         ),
-    ] = "all",
+    ] = None,
     publish: Annotated[str, typer.Option(help="The url to publish the results after the test.")] = None,
     output: Annotated[
         Path,
@@ -127,12 +123,10 @@ def ci(
             inline_references=inline_references,
             metadata_only=metadata_only,
         ).test()
-        if logs:
-            _print_logs(run, out)
         results.append((location, run))
         write_ci_output(run, location, json_mode=json_output)
         try:
-            write_test_result(run, out, output_format, output, process="datacontract ci")
+            write_test_result(run, out, output_format, output, process="datacontract ci", logs=logs)
         except typer.Exit:
             pass
         if run.publish_succeeded is False:

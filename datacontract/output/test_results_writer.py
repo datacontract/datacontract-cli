@@ -50,6 +50,7 @@ def write_test_result(
     output_path: Optional[Path],
     data_contract: Optional[OpenDataContractStandard] = None,
     process: str = "datacontract test",
+    logs: bool = False,
 ):
     if output_format is not None and not output_path:
         console.print(f"No output path specified for {output_format.value} test results. Skip writing test results.")
@@ -98,6 +99,11 @@ def write_test_result(
         details_str = ", ".join(details) if details else ""
         if details_str:
             console.print(f"Server: {run.server} ({details_str})")
+
+    if logs:
+        console.print("\nLogs:")
+        for log in run.logs:
+            console.print(log.timestamp.strftime("%y-%m-%d %H:%M:%S"), log.level.ljust(5), log.message)
 
     if run.filters:
         for schema_name, predicate in run.filters.items():
