@@ -72,6 +72,8 @@ Server: athena (type=athena, schema=my_database, catalog=awsdatacatalog)
 🟢 Data contract is valid. Ran 24 checks. Took 7.8 seconds.
 ```
 
+To test an Iceberg table at a tag, a branch, or a snapshot ID instead of its current state, set [`DATACONTRACT_ATHENA_REF`](../reference/athena.md#testing-an-iceberg-table-at-a-point-in-time).
+
 ## 5. Let it catch a violation
 
 The contract becomes valuable when it detects drift. Tighten an expectation — for example, add a quality rule to a schema in `datacontract.yaml`:

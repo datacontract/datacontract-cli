@@ -175,7 +175,7 @@ def execute_ibis_checks(
         return
 
     if con is None:
-        # Unsupported server type/format already logged a warning check.
+        # Unsupported server type/format already logged an error check.
         return
 
     by_model: dict[str, List[CheckSpec]] = defaultdict(list)
