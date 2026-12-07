@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import ibis
 import pytest
-from open_data_contract_standard.model import Server
+from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, Server
 
 from datacontract.engines.checks.check_spec import Hop
 from datacontract.engines.ibis.connections.connect import connect_ibis
@@ -25,6 +25,7 @@ ATHENA_ENV_VARS = [
     "DATACONTRACT_ATHENA_CATALOG",
     "DATACONTRACT_ATHENA_SCHEMA",
     "DATACONTRACT_ATHENA_STAGING_DIR",
+    "DATACONTRACT_ATHENA_REF",
 ]
 
 STAGING_DIR = "s3://my-bucket/athena-results/"
@@ -137,3 +138,121 @@ def test_checks_on_array_items_compile_for_athena(env):
 
     assert "FILTER(" in con.compiler.to_sqlglot(missing).sql("athena")
     assert "TRANSFORM(" in con.compiler.to_sqlglot(duplicated).sql("athena")
+
+
+class FakeCursor:
+    def __init__(self, rows=(), description=None):
+        self.rows, self.description = list(rows), description
+
+    def fetchall(self):
+        return self.rows
+
+    def close(self):
+        pass
+
+
+def _connect_at_ref(env, ref, refs=None, snapshots=(), snapshot_columns=(("id", "integer"),), tables=("orders",)):
+    """An unconnected ibis Athena backend for a contract of ``tables``.
+    Only the orders table has the given tags, branches and snapshots.
+    """
+    from ibis.backends.athena import Backend
+
+    env.setenv("DATACONTRACT_ATHENA_REF", ref)
+    backend = Backend()
+    backend.queries = []
+
+    def raw_sql(query, **kwargs):
+        backend.queries.append(query)
+        if '"orders$refs"' in query:
+            return FakeCursor([(snapshot_id,) for name, snapshot_id in (refs or {}).items() if f"'{name}'" in query])
+        if '"orders$snapshots"' in query:
+            return FakeCursor([(snapshot_id,) for snapshot_id in snapshots if f"= {snapshot_id}" in query])
+        return FakeCursor(
+            description=[(name, athena_type, None, None, None, None, None) for name, athena_type in snapshot_columns]
+        )
+
+    backend.raw_sql = raw_sql
+    backend.table = lambda name, database=None: ibis.table({"id": "int32", "added_later": "string"}, name=name)
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        id="orders",
+        version="1.0.0",
+        status="active",
+        schema=[SchemaObject(name=name) for name in tables],
+    )
+    with patch("ibis.athena.connect", return_value=backend):
+        return connect_ibis(Run.create_run(), contract, _server())
+
+
+@pytest.mark.parametrize("ref", ["v1", "audit"])
+def test_ref_reads_a_table_at_the_snapshot_of_a_tag_or_branch(env, ref):
+    con = _connect_at_ref(env, ref, refs={"v1": 42, "audit": 42})
+
+    sql = ibis.to_sql(con.table("orders").count())
+
+    assert '"orders" FOR VERSION AS OF 42' in sql
+
+
+def test_ref_reads_a_table_at_a_snapshot_id(env):
+    con = _connect_at_ref(env, "4358109269873137077", snapshots=[4358109269873137077])
+
+    sql = ibis.to_sql(con.table("orders").count())
+
+    assert '"orders" FOR VERSION AS OF 4358109269873137077' in sql
+
+
+def test_a_tag_named_with_digits_wins_over_a_snapshot_id(env):
+    con = _connect_at_ref(env, "7", refs={"7": 42}, snapshots=[7])
+
+    assert '"orders" FOR VERSION AS OF 42' in ibis.to_sql(con.table("orders").count())
+
+
+@pytest.mark.parametrize("ref", ["v2", "42"])
+def test_an_unknown_ref_fails_with_the_table_and_the_ref(env, ref):
+    con = _connect_at_ref(env, ref, refs={"v1": 7}, snapshots=[7])
+
+    with pytest.raises(ValueError, match=f"'orders' has no tag, branch, or snapshot '{ref}'"):
+        con.table("orders")
+
+
+def test_ref_reads_the_columns_of_the_snapshot(env):
+    con = _connect_at_ref(env, "v1", refs={"v1": 42}, snapshot_columns=[("id", "integer"), ("dropped_since", "bigint")])
+
+    schema = con.table("orders").schema()
+
+    assert dict(schema.items()) == {"id": ibis.dtype("int32"), "dropped_since": ibis.dtype("int64")}
+
+
+def test_sql_quality_queries_read_the_contract_tables_at_the_ref(env):
+    con = _connect_at_ref(env, "v1", refs={"v1": 42})
+
+    con.raw_sql(
+        "WITH recent AS (SELECT * FROM orders) SELECT COUNT(*) FROM recent JOIN customers USING (id) JOIN orders USING (id)"
+    )
+
+    query = con.queries[-1]
+    assert query.count("orders FOR VERSION AS OF 42") == 2
+    assert "customers FOR VERSION" not in query and "recent FOR VERSION" not in query
+
+
+def test_sql_quality_queries_keep_a_same_named_table_of_another_database_current(env):
+    con = _connect_at_ref(env, "v1", refs={"v1": 42})
+
+    con.raw_sql(
+        "SELECT COUNT(*) FROM orders JOIN archive_db.orders AS archived USING (id) "
+        "JOIN my_database.orders AS qualified USING (id) JOIN other_catalog.my_database.orders AS elsewhere USING (id)"
+    )
+
+    query = con.queries[-1]
+    assert "FROM orders FOR VERSION AS OF 42" in query
+    assert "my_database.orders FOR VERSION AS OF 42 AS qualified" in query
+    assert "archive_db.orders AS archived" in query and "other_catalog.my_database.orders AS elsewhere" in query
+    assert not any("archive_db" in sent or "other_catalog" in sent for sent in con.queries[:-1])
+
+
+def test_a_sql_quality_query_fails_when_another_contract_table_lacks_the_ref(env):
+    con = _connect_at_ref(env, "v1", refs={"v1": 42}, tables=("orders", "customers"))
+
+    with pytest.raises(ValueError, match="Table 'customers' has no tag, branch, or snapshot 'v1'"):
+        con.raw_sql("SELECT COUNT(*) FROM orders JOIN customers USING (id)")

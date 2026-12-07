@@ -39,7 +39,7 @@ Download a file and run the commands below against it to reproduce the output.
   </a>
   <a className="doc-card" href="/exports/bigquery">
     <img src="/img/icons/bigquery.svg" alt="" />
-    <span><span className="doc-card-title">bigquery</span><span className="doc-card-desc">BigQuery schema.</span></span>
+    <span><span className="doc-card-title">bigquery</span><span className="doc-card-desc">BigQuery table resource (JSON).</span></span>
   </a>
   <a className="doc-card" href="/exports/custom">
     <img src="/img/icons/custom.svg" alt="" />

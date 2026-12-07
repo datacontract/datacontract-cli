@@ -225,6 +225,16 @@ def import_bigquery(
             help="List of table ids to import from the BigQuery API (repeat for multiple table ids, leave empty for all tables in the dataset)."
         ),
     ] = None,
+    table_valued_function: Annotated[
+        Optional[List[str]],
+        typer.Option(
+            help="List of table function ids to import from the BigQuery API (repeat for multiple table function ids)."
+        ),
+    ] = None,
+    include_table_valued_functions: Annotated[
+        bool,
+        typer.Option(help="Also import all table functions of the dataset from the BigQuery API."),
+    ] = False,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -233,6 +243,8 @@ def import_bigquery(
 ):
     """Import a data contract from BigQuery."""
     enable_debug_logging(debug)
+    if table_valued_function and include_table_valued_functions:
+        raise typer.BadParameter("Use either --table-valued-function or --include-table-valued-functions, not both.")
     result = DataContract.import_from_source(
         config=cli_config(),
         format="bigquery",
@@ -241,6 +253,8 @@ def import_bigquery(
         bigquery_project=project,
         bigquery_dataset=dataset,
         bigquery_table=table,
+        bigquery_table_valued_function=table_valued_function,
+        bigquery_include_table_valued_functions=include_table_valued_functions,
         owner=owner,
         id=id,
     )

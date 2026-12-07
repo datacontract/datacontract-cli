@@ -101,6 +101,23 @@ def test_a_failed_run_links_the_reference_page_of_its_server_type():
     assert "See https://cli.datacontract.com/reference/snowflake for snowflake connection" in console.export_text()
 
 
+def test_logs_print_between_the_server_line_and_the_results():
+    run = Run.create_run()
+    run.server = "production"
+    run.log_info("Connecting to production")
+    run.checks = [Check(type="field_required", name="Check a", field="id", result=ResultEnum.passed)]
+    run.finish()
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0", kind="DataContract", id="orders", servers=[Server(server="production", type="postgres")]
+    )
+    console = Console(record=True, width=300)
+    write_test_result(run, console, None, None, contract, logs=True)
+
+    printed = console.export_text()
+    order = ["Server: production", "Connecting to production", "│ Result", "Data contract is valid"]
+    assert [printed.index(text) for text in order] == sorted(printed.index(text) for text in order)
+
+
 def test_every_linked_reference_page_exists():
     pages = {page.stem for page in (DOCS / "reference").glob("*.md")} - {"index"}
     assert REFERENCE_DOCS_SERVER_TYPES == pages

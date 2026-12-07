@@ -40,7 +40,7 @@ The authentication method is selected from the variables you set, in this order:
 
 An OAuth secret of a service principal only mints tokens within the scopes it was created with. Without `DATACONTRACT_DATABRICKS_SCOPES`, the CLI requests `all-apis`, which works for secrets created with **all APIs** and for secrets created before Databricks introduced scopes. For a secret with narrower scopes, the token request fails with `Scopes 'all-apis' are not assigned to the client`: set `DATACONTRACT_DATABRICKS_SCOPES` to scopes the secret has.
 
-`datacontract test` runs SQL through the SQL warehouse, so it needs the `sql` scope. `sql:read` and `all-apis:read` are not enough to open a SQL session. For read-only testing, `sql:restricted-query` is the least privilege: per the [Databricks documentation](https://docs.databricks.com/aws/en/dev-tools/auth/scope-modifiers), it allows read-only queries such as `SELECT` and `DESCRIBE` through SQL drivers and connectors. This value has not been verified end to end with the CLI yet.
+`datacontract test` runs SQL through the SQL warehouse, so it needs the `sql` scope. `sql:read` and `all-apis:read` are not enough to open a SQL session. For read-only testing, `sql:restricted-query` is the least privilege: per the [Databricks documentation](https://docs.databricks.com/aws/en/dev-tools/auth/scope-modifiers), it allows read-only queries such as `SELECT` and `DESCRIBE` through SQL drivers and connectors. Databricks lists this scope on the secret as `sql:read:restricted-query`, and the CLI works with either value.
 
 ```bash
 DATACONTRACT_DATABRICKS_CLIENT_ID=<service-principal-client-id>

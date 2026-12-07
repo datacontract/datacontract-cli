@@ -1,7 +1,13 @@
 import ibis
+import pytest
+from open_data_contract_standard.model import CustomProperty, SchemaObject, Server
 
 from datacontract.engines.checks.check_spec import CheckSpec, Hop, MetricType
-from datacontract.engines.ibis.ibis_check_execute import _run_present
+from datacontract.engines.ibis.ibis_check_execute import (
+    _resolve_model,
+    _run_present,
+    _table_function_call,
+)
 from datacontract.model.run import Check, ResultEnum, Run
 
 
@@ -189,3 +195,51 @@ def test_a_field_without_steps_is_the_name_of_one_column():
     )
 
     assert spec.path == ("Rate.x",)
+
+
+class _SqlConnection:
+    def sql(self, query):
+        return query
+
+
+_SERVER = Server(server="bigquery", type="bigquery", project="p", dataset="d")
+
+
+def _function(*arguments, physical_type="table_valued_function"):
+    return SchemaObject(
+        name="fn",
+        physicalType=physical_type,
+        customProperties=[CustomProperty(property="arguments", value=list(arguments))],
+    )
+
+
+def test_table_function_call_calls_the_function_with_the_argument_values():
+    schema_object = _function(
+        {"name": "start_ts", "physicalType": "TIMESTAMP", "value": "TIMESTAMP '2024-01-01'"},
+        {"name": "ids", "physicalType": "ARRAY<STRING>", "value": None},
+        {"name": "n", "physicalType": "INT64", "value": 5},
+    )
+
+    assert _table_function_call(_SERVER, "fn", schema_object) == (
+        "SELECT * FROM `p.d.fn`(TIMESTAMP '2024-01-01', NULL, 5)"
+    )
+
+
+def test_table_function_call_without_a_value_asks_to_set_it():
+    schema_object = _function({"name": "start_ts", "physicalType": "TIMESTAMP"}, {"name": "n", "value": 1})
+
+    with pytest.raises(ValueError, match="start_ts"):
+        _table_function_call(_SERVER, "fn", schema_object)
+
+
+def test_table_function_call_is_only_for_bigquery():
+    clickhouse = Server(server="clickhouse", type="clickhouse", database="d")
+
+    with pytest.raises(ValueError, match="bigquery"):
+        _table_function_call(clickhouse, "fn", _function())
+
+
+def test_resolve_model_reads_the_physical_type_in_any_case():
+    schema_object = _function(physical_type="TABLE_VALUED_FUNCTION")
+
+    assert _resolve_model(_SqlConnection(), _SERVER, "fn", schema_object) == "SELECT * FROM `p.d.fn`()"

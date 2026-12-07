@@ -47,3 +47,16 @@ Types map through the shared Glue mapping: `string`/`varchar`/`char` → `string
 ### Testing
 
 Athena supports **native type introspection**: the declared `physicalType` is checked against the actual column type from the Athena catalog. Timezone variants of timestamps are interchangeable; parameters are only enforced when declared. A `physicalType` that isn't valid Athena SQL falls back to the logical type category comparison.
+
+### Testing an Iceberg table at a point in time
+
+Set `DATACONTRACT_ATHENA_REF` to test the Iceberg tables as of a tag, the head of a branch, or a snapshot ID instead of their current snapshot:
+
+```bash
+DATACONTRACT_ATHENA_REF=release-2026-11 datacontract test datacontract.yaml   # a tag or branch
+DATACONTRACT_ATHENA_REF=4358109269873137077 datacontract test datacontract.yaml   # a snapshot ID
+```
+
+Athena reads an older snapshot with `FOR VERSION AS OF` and a snapshot ID only, so the CLI looks the value up as a tag or branch in the table's `$refs` metadata table and reads the snapshot it points to. A value that names no tag or branch and consists of digits is read as a snapshot ID, so a tag or branch whose name consists of digits wins over a snapshot ID.
+
+The value applies to every table of the contract, in the checks and in SQL quality rules, and each table must have it, otherwise its checks fail with the table and the reference in the message. A tag or branch can carry the same name on several tables; a snapshot ID belongs to one table, so select that table with `--schema-name` when the contract has more than one. A SQL quality rule reads every contract table it names at the reference, so a rule that joins two contract tables needs the reference on both and fails with a snapshot ID; use a tag for such rules. Tables a SQL quality rule reads that the contract does not describe keep their current state, including a table of the same name in another database or catalog. The checks see the columns the table had at that snapshot, while the physical type checks compare the types the catalog declares now. Only Iceberg tables have snapshots; other tables fail.

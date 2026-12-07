@@ -17,6 +17,8 @@ import {EntropyExplainsVideo, EntropyExplainsLink} from '@site/src/components/En
 datacontract test --server production datacontract.yaml
 ```
 
+Without `--server`, the command tests the first server in the contract. Use `--server all` to test every configured server; each server's results are printed in turn, and the command fails if any server's test fails. `--output` cannot be combined with `--server all`.
+
 ## Supported connections
 
 <div className="card-grid">
@@ -136,7 +138,7 @@ Missing a source? [Open an issue on GitHub](https://github.com/datacontract/data
 
 Each connection requires the matching [optional dependency (extra)](../installation.md#optional-dependencies-extras), or install everything with `datacontract-cli[all]`.
 
-Every other server `type` in ODCS, including the ones added in v3.2.0 (`teradata`, `ingres`, `vectorwise`, `versant`, `poet`), lints and exports, but `test` reports a warning that it cannot connect. `fastobjects` and `btrieve` are the ODCS synonyms of `poet` and `zen`, and `postgresql` of `postgres`.
+Every other server `type` in ODCS, including the ones added in v3.2.0 (`teradata`, `ingres`, `vectorwise`, `versant`, `poet`), lints and exports, but `test` cannot connect to it, so the run ends with an error. Use [`lint`](../commands/lint.md) for those contracts. `fastobjects` and `btrieve` are the ODCS synonyms of `poet` and `zen`, and `postgresql` of `postgres`.
 
 ## How it works
 

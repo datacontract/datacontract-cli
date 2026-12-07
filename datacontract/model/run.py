@@ -236,6 +236,20 @@ class Run(BaseModel):
 
     def finish(self):
         self.timestampEnd = datetime.now(timezone.utc)
+        if not self.dryRun:
+            # Checks are registered up front and stay unset when they never run. After an error or
+            # an engine-level failure (a failed check without a key) they are skipped behind it.
+            stopped = any(
+                check.result == ResultEnum.error or (check.result == ResultEnum.failed and check.key is None)
+                for check in self.checks
+            )
+            for check in self.checks:
+                if check.result is None:
+                    if stopped:
+                        check.result = ResultEnum.skipped
+                    else:
+                        check.result = ResultEnum.error
+                        check.reason = "This check did not run."
         self.calculate_result()
 
     def calculate_result(self):
