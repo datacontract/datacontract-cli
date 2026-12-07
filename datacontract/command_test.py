@@ -262,8 +262,9 @@ def test(
         metadata_only=metadata_only,
         dry_run=dry_run,
     )
-    should_fail = False
+    failed_servers = []
     for name in servers:
+        failed = False
         run = DataContract(server=name, **test_options).test()
         if logs:
             _print_logs(run)
@@ -275,11 +276,18 @@ def test(
         try:
             write_test_result(run, console, output_format, output, data_contract)
         except typer.Exit:
-            should_fail = True
+            failed = True
         finally:
             # Publish messages are otherwise only logged, which is suppressed without --debug.
             if run.publish_succeeded is False:
                 _print_publish_failure(run, server=(run.server or name) if server == "all" else None)
-                should_fail = True
-    if should_fail:
+                failed = True
+        if failed:
+            failed_servers.append(name)
+    if len(servers) > 1:
+        if failed_servers:
+            console.print(f"🔴 {len(failed_servers)} of {len(servers)} servers failed: {', '.join(failed_servers)}")
+        else:
+            console.print(f"🟢 All {len(servers)} servers passed.")
+    if failed_servers:
         raise typer.Exit(code=1)

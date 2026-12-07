@@ -101,36 +101,27 @@ def test_server_selection(tmp_path, selection, exit_code, reported_server):
 
 
 @pytest.mark.parametrize(
-    ("servers", "exit_code"),
+    ("servers", "amounts", "invalid", "last_line"),
     [
-        (("staging", "production"), 1),
-        (("production", "staging"), 1),
-        (("staging",), 0),
+        (("staging", "production"), None, 1, "🔴 1 of 2 servers failed: production"),
+        (("production", "staging"), None, 1, "🔴 1 of 2 servers failed: production"),
+        (("staging", "production"), {"staging": -100}, 2, "🔴 2 of 2 servers failed: staging, production"),
+        (("staging", "production"), {"production": 500}, 0, "🟢 All 2 servers passed."),
+        (("staging",), None, 0, None),
     ],
 )
-def test_server_all_tests_every_server(tmp_path, servers, exit_code):
-    contract = _write_multi_server_contract(tmp_path, servers)
+def test_server_all_tests_every_server(tmp_path, servers, amounts, invalid, last_line):
+    contract = _write_multi_server_contract(tmp_path, servers, amounts)
     result = runner.invoke(app, ["test", str(contract), "--server", "all"])
 
-    assert result.exit_code == exit_code, result.output
+    assert result.exit_code == (1 if invalid else 0), result.output
     positions = [result.output.index(f"Server: {name} (") for name in servers]
     assert positions == sorted(positions)
-    assert "Data contract is valid." in result.output
-    if "production" in servers:
-        assert "Data contract is invalid, found the following errors:" in result.output
-
-
-def test_server_all_keeps_failures_separate_per_server(tmp_path):
-    contract = _write_multi_server_contract(
-        tmp_path, ("staging", "production"), amounts={"staging": -100, "production": -500}
-    )
-    result = runner.invoke(app, ["test", str(contract), "--server", "all"])
-
-    assert result.exit_code == 1, result.output
-    assert "Server: staging (" in result.output
-    assert "Server: production (" in result.output
-    assert result.output.count("Data contract is invalid, found the following errors:") == 2
-    assert "2 checks on amount" not in result.output
+    assert result.output.count("Data contract is invalid, found the following errors:") == invalid
+    if last_line:
+        assert result.output.splitlines()[-1] == last_line
+    else:
+        assert " servers " not in result.output
 
 
 def test_server_all_rejects_output(tmp_path):
