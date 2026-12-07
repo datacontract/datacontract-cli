@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `datacontract test --publish` includes skipped checks in the published test results (needs Entropy Data 2.1.0 or later)
+
 ### Fixed
 - `datacontract test` reads CSV and Parquet columns whose names differ from the contract only in case, instead of passing every check on empty columns (#1875 @SreeramaYeshwanthGowd)
+- `datacontract test` on MySQL sends the columns, filters and aggregates of a check to MySQL instead of copying the whole table into DuckDB (#1602)
 - `datacontract test --server all` checks every configured server (#1879)
 
 ## [1.2.12] - 2026-12-03

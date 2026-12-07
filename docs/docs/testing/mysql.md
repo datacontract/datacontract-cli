@@ -22,9 +22,11 @@ Create a `.env` file in your working directory (or export the variables):
 
 ```bash
 # .env
-DATACONTRACT_MYSQL_USERNAME=root
+DATACONTRACT_MYSQL_USERNAME=datacontract_reader
 DATACONTRACT_MYSQL_PASSWORD=mysecretpassword
 ```
+
+The checks run as this user, and a SQL quality rule can read any table the user can read. Use a login that can only read the tables in your contract.
 
 ## 3. Create a contract from your tables
 
@@ -77,7 +79,7 @@ schema:
         mustBe: 0
 ```
 
-The tables are copied into DuckDB before the checks run, so write the query in [DuckDB SQL](../quality-rules/sql.md#sql-dialect), not MySQL.
+Write the query in [DuckDB SQL](../quality-rules/sql.md#sql-dialect), not MySQL. The table is not copied into DuckDB first. DuckDB sends the columns, filters and aggregates of the query to MySQL where it can. String comparisons that MySQL runs follow the column's collation, which is case- and accent-insensitive by default.
 
 Run `datacontract test datacontract.yaml` again: every violation is listed as an error, and the command exits with code `1` — ready for [CI/CD and scheduled runs](../scheduling/index.md) so you catch drift before your consumers do.
 

@@ -161,7 +161,7 @@ def connect_ibis(
         return con
 
     if server_type == "mysql":
-        return _connect_mysql_via_duckdb(ibis, data_contract, server, run, schema_name, config, untrusted_contract)
+        return _connect_mysql_via_duckdb(ibis, server, run, config, untrusted_contract)
 
     if server_type == "snowflake":
         return ibis.snowflake.connect(**_snowflake_connection_kwargs(server, run, config))
@@ -623,16 +623,14 @@ def _connect_duckdb_database(ibis, server: Server, run: Run, config: Config):
     return con
 
 
-def _connect_mysql_via_duckdb(
-    ibis, data_contract, server: Server, run: Run, schema_name: str, config: Config, untrusted_contract: bool
-):
+def _connect_mysql_via_duckdb(ibis, server: Server, run: Run, config: Config, untrusted_contract: bool):
     """Connect to MySQL through DuckDB's ``mysql`` extension.
 
     ibis's native MySQL backend requires ``mysqlclient`` (a C extension with no
     macOS/Linux wheels, needing system MySQL client libraries to build). Routing
     through DuckDB keeps the install pure-pip: DuckDB ATTACHes the MySQL database
-    and we expose each contract model as a view in the default catalog so the
-    rest of the engine works unchanged.
+    read-only and makes it the default, so the rest of the engine works unchanged.
+    The checks run against the MySQL tables directly.
     """
     import duckdb
 
@@ -653,46 +651,27 @@ def _connect_mysql_via_duckdb(
 
     run.log_info(f"Attaching MySQL {host}:{port} via the duckdb mysql extension")
     _attach_mysql(con, host, port, user, password, database, config.get_connect_timeout())
+    _use_attached_database(con, "mysqldb", database)
 
-    if data_contract.schema_:
-        for schema_obj in data_contract.schema_:
-            if schema_name != "all" and schema_obj.name != schema_name:
-                continue
-            model = schema_obj.physicalName or schema_obj.name
-            _materialize_attached_table(con, "mysqldb", database, model)
-
-    # the checks read the local copies; contract SQL must not reach MySQL with these credentials
-    con.execute("DETACH mysqldb")
     if untrusted_contract:
         restrict_to_paths(con, [])
 
     return ibis.duckdb.from_connection(con)
 
 
-def _materialize_attached_table(con, catalog: str, database: str | None, model: str):
-    """Copy an attached-catalog table into a local DuckDB table named ``model``.
+def _use_attached_database(con, catalog: str, database: str | None):
+    """Make the attached MySQL database the default for unqualified table names.
 
-    Materializing (rather than a view over the attached catalog) ensures all
-    checks run against local DuckDB data. Pushing complex check queries through
-    the DuckDB MySQL scanner can trigger DuckDB binder errors (e.g. on the
-    grouped duplicate-count query), so we read the rows once and check locally.
+    A check then names the MySQL table directly, so DuckDB can push its columns,
+    filters and aggregates down to MySQL. There is no view in between: the 1.5
+    mysql extension fails on an aggregate pushed down through one.
     """
-    # both come from the contract
-    safe_model = model.replace('"', '""')
-    safe_database = database.replace('"', '""') if database else None
-    candidates = []
-    if safe_database:
-        candidates.append(f'{catalog}."{safe_database}"."{safe_model}"')
-    candidates.append(f'{catalog}."{safe_model}"')
-    last_error = None
-    for src in candidates:
-        try:
-            con.execute(f'CREATE OR REPLACE TABLE "{safe_model}" AS SELECT * FROM {src}')
-            return
-        except Exception as e:  # noqa: BLE001 - try the next naming candidate
-            last_error = e
-    if last_error is not None:
-        logger.warning("Could not read MySQL table '%s': %s", model, last_error)
+    if not database:
+        # the mysql extension has no default schema to switch to without one
+        return
+    # comes from the contract
+    safe_database = database.replace('"', '""')
+    con.execute(f'USE {catalog}."{safe_database}"')
 
 
 # pyodbc pre-connect attribute for an Entra ID access token (SQL_COPT_SS_ACCESS_TOKEN).
