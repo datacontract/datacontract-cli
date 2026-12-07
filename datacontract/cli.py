@@ -284,14 +284,6 @@ def resolve_output_format(output_format: Optional[OutputFormat], output: Optiona
     return inferred
 
 
-def _print_logs(run, out=None):
-    if out is None:
-        out = console
-    out.print("\nLogs:")
-    for log in run.logs:
-        out.print(log.timestamp.strftime("%y-%m-%d %H:%M:%S"), log.level.ljust(5), log.message)
-
-
 def _print_publish_failure(run, out=None, server: str | None = None):
     """Surface the publish log messages on the console; logging is suppressed without --debug."""
     if out is None:

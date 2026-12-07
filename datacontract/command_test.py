@@ -7,7 +7,6 @@ from typing_extensions import Annotated
 
 from datacontract.cli import (
     _parse_enum_csv,
-    _print_logs,
     _print_publish_failure,
     app,
     config_with_custom_quality_checks,
@@ -266,15 +265,13 @@ def test(
     for name in servers:
         failed = False
         run = DataContract(server=name, **test_options).test()
-        if logs:
-            _print_logs(run)
         if data_contract is None and server != "all":
             try:
                 data_contract = resolve_data_contract(location, schema_location=schema, config=cli_config())
             except Exception:
                 pass
         try:
-            write_test_result(run, console, output_format, output, data_contract)
+            write_test_result(run, console, output_format, output, data_contract, logs=logs)
         except typer.Exit:
             failed = True
         finally:
