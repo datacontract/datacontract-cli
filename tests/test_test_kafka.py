@@ -126,7 +126,7 @@ def test_test_kafka_avro_confluent_without_schema_registry(kafka, monkeypatch):
     run = data_contract.test()
 
     print(run.pretty())
-    assert run.result == "error"
+    assert run.result == "failed"
     reasons = " ".join(check.reason or "" for check in run.checks)
     assert "Cannot decode the Avro messages" in reasons
     assert "DATACONTRACT_KAFKA_SCHEMA_REGISTRY_URL" in reasons

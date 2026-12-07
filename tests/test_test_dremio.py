@@ -145,7 +145,7 @@ def test_a_wrong_password_fails_the_connection(valid_orders, monkeypatch):
 
     run = DataContract(data_contract_str=contract(valid_orders)).test()
 
-    assert run.result == ResultEnum.error
+    assert run.result == ResultEnum.failed
     assert failed_checks(run)["Data Contract Tests"] == (
         "Dremio login failed (HTTP 401): Login failed: Invalid username or password, user admin"
     )
