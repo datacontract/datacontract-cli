@@ -79,7 +79,7 @@ schema:
         mustBe: 0
 ```
 
-Write the query in [DuckDB SQL](../quality-rules/sql.md#sql-dialect), not MySQL. The table is not copied into DuckDB first. DuckDB sends the columns, filters and aggregates of the query to MySQL where it can.
+Write the query in [DuckDB SQL](../quality-rules/sql.md#sql-dialect), not MySQL. The table is not copied into DuckDB first. DuckDB sends the columns, filters and aggregates of the query to MySQL where it can. String comparisons that MySQL runs follow the column's collation, which is case- and accent-insensitive by default.
 
 Run `datacontract test datacontract.yaml` again: every violation is listed as an error, and the command exits with code `1` — ready for [CI/CD and scheduled runs](../scheduling/index.md) so you catch drift before your consumers do.
 
