@@ -6,6 +6,7 @@ from open_data_contract_standard.model import OpenDataContractStandard, SchemaPr
 from datacontract.export.exporter import Exporter
 from datacontract.export.sodacl_check_builder import create_checks
 from datacontract.model.run import Run
+from datacontract.model.server import normalize_server_format
 
 logger = logging.getLogger(__name__)
 
@@ -13,7 +14,7 @@ logger = logging.getLogger(__name__)
 class SodaExporter(Exporter):
     def export(self, data_contract, schema_name, server, sql_server_type, export_args) -> str:
         run = Run.create_run()
-        found_server = get_server(data_contract, server)
+        found_server = normalize_server_format(get_server(data_contract, server))
         run.checks.extend(create_checks(data_contract, found_server))
         nested = [
             path

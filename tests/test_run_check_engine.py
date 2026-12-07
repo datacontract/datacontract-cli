@@ -36,13 +36,20 @@ def test_metadata_only_run_reports_one_engine_throughout():
     assert any(check.result == "skipped" for check in run.checks)
 
 
-def test_checks_after_an_unsupported_format_are_skipped_behind_its_error():
-    # The format is not supported in upper case, so no check gets to read the data
+def test_the_server_format_is_matched_regardless_of_case():
     run = DataContract(data_contract_str=CONTRACT.replace("format: parquet", "format: PARQUET")).test()
+
+    # parquet is read as the contract's types, so its type checks warn
+    assert all(check.result == ("warning" if check.type == "field_type" else "passed") for check in run.checks)
+
+
+def test_checks_after_an_unsupported_format_are_skipped_behind_its_error():
+    # No check gets to read the data
+    run = DataContract(data_contract_str=CONTRACT.replace("format: parquet", "format: orc")).test()
 
     assert run.result == "error"
     errors = [(check.name, check.reason) for check in run.checks if check.result == "error"]
-    assert errors == [("Check that server type is supported", "Format PARQUET not yet supported by datacontract CLI")]
+    assert errors == [("Check that server type is supported", "Format orc not yet supported by datacontract CLI")]
     unrun = [check for check in run.checks if check.result != "error"]
     assert unrun and {(check.result, check.reason) for check in unrun} == {("skipped", None)}
 

@@ -87,6 +87,13 @@ def normalize_server_type(server_type: Optional[str]) -> Optional[str]:
     return SERVER_TYPE_SYNONYMS.get(server_type, server_type)
 
 
+def normalize_server_format(server: Optional[Server]) -> Optional[Server]:
+    """Return the server with its format in lower case, the spelling the CLI compares against."""
+    if server is None or not server.format:
+        return server
+    return server.model_copy(update={"format": server.format.lower()})
+
+
 def _get_custom_property(server: Server, name: str) -> Optional[str]:
     for prop in server.customProperties or []:
         if prop.property == name:
