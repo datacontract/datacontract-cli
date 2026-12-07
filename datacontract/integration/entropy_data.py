@@ -6,7 +6,7 @@ from urllib3.exceptions import LocationParseError
 from urllib3.util import parse_url
 
 from datacontract.config import Config
-from datacontract.model.run import ResultEnum, Run
+from datacontract.model.run import Run
 from datacontract.output.oors_test_results import row_counts
 
 # used to retrieve the HTML location of the published data contract or test results
@@ -115,12 +115,9 @@ def publish_test_results_to_entropy_data(
                 f"Publishing to {_extract_hostname(url)} without an API key: it is not the Entropy Data host. "
                 "Set ENTROPY_DATA_HOST to publish to a self-hosted deployment."
             )
-        published_run = run.model_copy(
-            update={"checks": [check for check in (run.checks or []) if check.result != ResultEnum.skipped]}
-        )
         response = requests.post(
             url,
-            json=to_test_results_payload(published_run),
+            json=to_test_results_payload(run),
             headers=headers,
             verify=ssl_verification,
         )
