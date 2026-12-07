@@ -59,8 +59,7 @@ def connect_ibis(
 ) -> "ibis.BaseBackend | None":
     """Return a connected ibis backend, or ``None`` if the server is unsupported.
 
-    On an unsupported server type/format an explanatory warning ``Check`` is
-    appended to ``run`` (mirroring the previous soda behaviour).
+    On an unsupported server type/format an error ``Check`` is appended to ``run``.
     """
     ibis = _import_ibis()
     config = Config.resolve(config)
@@ -103,9 +102,10 @@ def connect_ibis(
 
     if server_type == "dataframe":
         if spark is None:
-            run.log_warn(
+            _unsupported(
+                run,
                 "Server type dataframe only works with the Python library and requires a Spark session, "
-                "please provide one with the DataContract class"
+                "please provide one with the DataContract class",
             )
             return None
         return ibis.pyspark.connect(session=spark)
@@ -216,8 +216,8 @@ def connect_ibis(
     if server_type in LINT_ONLY_SERVER_TYPES:
         _unsupported(
             run,
-            f"Server type '{server_type}' is valid in ODCS, but datacontract test cannot connect to it yet. "
-            "The contract still lints and exports; open an issue if you need to test against it.",
+            f"Server type '{server_type}' is valid in ODCS, but datacontract test cannot connect to it yet, so nothing was tested. "
+            "Use datacontract lint to validate the contract.",
         )
     else:
         _unsupported(run, f"Server type {server_type} not yet supported by datacontract CLI")
@@ -1080,9 +1080,9 @@ def _unsupported(run: Run, reason: str):
         Check(
             type="general",
             name="Check that server type is supported",
-            result=ResultEnum.warning,
+            result=ResultEnum.error,
             reason=reason,
             engine="datacontract-cli",
         )
     )
-    run.log_warn(reason)
+    run.log_error(reason)

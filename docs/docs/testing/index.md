@@ -138,7 +138,7 @@ Missing a source? [Open an issue on GitHub](https://github.com/datacontract/data
 
 Each connection requires the matching [optional dependency (extra)](../installation.md#optional-dependencies-extras), or install everything with `datacontract-cli[all]`.
 
-Every other server `type` in ODCS, including the ones added in v3.2.0 (`teradata`, `ingres`, `vectorwise`, `versant`, `poet`), lints and exports, but `test` reports a warning that it cannot connect. `fastobjects` and `btrieve` are the ODCS synonyms of `poet` and `zen`, and `postgresql` of `postgres`.
+Every other server `type` in ODCS, including the ones added in v3.2.0 (`teradata`, `ingres`, `vectorwise`, `versant`, `poet`), lints and exports, but `test` cannot connect to it, so the run ends with an error. Use [`lint`](../commands/lint.md) for those contracts. `fastobjects` and `btrieve` are the ODCS synonyms of `poet` and `zen`, and `postgresql` of `postgres`.
 
 ## How it works
 
