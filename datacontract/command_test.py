@@ -18,7 +18,6 @@ from datacontract.cli import (
     resolve_output_format,
     validate_publish_url,
 )
-from datacontract.config import cli_config
 from datacontract.data_contract import DataContract
 from datacontract.lint.resolve import resolve_data_contract
 from datacontract.output.output_format import OutputFormat
@@ -233,43 +232,38 @@ def test(
 
     console.print(f"Testing {location}")
     config = config_with_custom_quality_checks(custom_quality_checks)
-    data_contract = None
+    try:
+        data_contract = resolve_data_contract(location, schema_location=schema, config=config)
+    except Exception:
+        data_contract = None
     servers = [server]
     if server == "all":
-        try:
-            data_contract = resolve_data_contract(location, schema_location=schema, config=config)
-            servers = [item.server for item in data_contract.servers or []] or [None]
-        except Exception:
-            servers = [None]
+        configured = data_contract.servers if data_contract else None
+        servers = [item.server for item in configured or []] or [None]
 
-    test_options = dict(
-        config=config,
-        data_contract_file=location,
-        schema_location=schema,
-        publish_test_results=publish_test_results,
-        publish_url=publish,
-        schema_name=schema_name,
-        ssl_verification=ssl_verification,
-        check_categories=check_categories,
-        dimensions=dimensions,
-        quality_ids=quality_ids,
-        tags=tags,
-        inline_references=inline_references,
-        include_failed_samples=include_failed_samples,
-        filter=filter,
-        filters=parsed_filters,
-        metadata_only=metadata_only,
-        dry_run=dry_run,
-    )
     failed_servers = []
     for name in servers:
         failed = False
-        run = DataContract(server=name, **test_options).test()
-        if data_contract is None and server != "all":
-            try:
-                data_contract = resolve_data_contract(location, schema_location=schema, config=cli_config())
-            except Exception:
-                pass
+        run = DataContract(
+            config=config,
+            data_contract_file=location,
+            schema_location=schema,
+            publish_test_results=publish_test_results,
+            publish_url=publish,
+            server=name,
+            schema_name=schema_name,
+            ssl_verification=ssl_verification,
+            check_categories=check_categories,
+            dimensions=dimensions,
+            quality_ids=quality_ids,
+            tags=tags,
+            inline_references=inline_references,
+            include_failed_samples=include_failed_samples,
+            filter=filter,
+            filters=parsed_filters,
+            metadata_only=metadata_only,
+            dry_run=dry_run,
+        ).test()
         try:
             write_test_result(run, console, output_format, output, data_contract, logs=logs)
         except typer.Exit:
@@ -277,7 +271,7 @@ def test(
         finally:
             # Publish messages are otherwise only logged, which is suppressed without --debug.
             if run.publish_succeeded is False:
-                _print_publish_failure(run, server=(run.server or name) if server == "all" else None)
+                _print_publish_failure(run, server=name if server == "all" else None)
                 failed = True
         if failed:
             failed_servers.append(name)
