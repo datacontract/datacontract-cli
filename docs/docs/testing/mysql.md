@@ -22,7 +22,7 @@ Create a `.env` file in your working directory (or export the variables):
 
 ```bash
 # .env
-DATACONTRACT_MYSQL_USERNAME=root
+DATACONTRACT_MYSQL_USERNAME=datacontract_reader
 DATACONTRACT_MYSQL_PASSWORD=mysecretpassword
 ```
 
