@@ -166,8 +166,11 @@ def test_server_all_without_servers_configured(tmp_path):
 
 
 def test_server_all_publish_failure_names_server(tmp_path, monkeypatch):
-    for var in ("ENTROPY_DATA_API_KEY", "DATAMESH_MANAGER_API_KEY", "DATACONTRACT_MANAGER_API_KEY"):
-        monkeypatch.delenv(var, raising=False)
+    def fail_publish(run, *args, **kwargs):
+        run.log_error("Failed publishing test results. Error: unreachable")
+        return False
+
+    monkeypatch.setattr("datacontract.data_contract.publish_test_results_to_entropy_data", fail_publish)
     contract = _write_multi_server_contract(tmp_path, ("staging", "production"), amounts={"production": 500})
     result = runner.invoke(
         app,
