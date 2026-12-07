@@ -59,8 +59,7 @@ def connect_ibis(
 ) -> "ibis.BaseBackend | None":
     """Return a connected ibis backend, or ``None`` if the server is unsupported.
 
-    On an unsupported server type/format an explanatory warning ``Check`` is
-    appended to ``run`` (mirroring the previous soda behaviour).
+    On an unsupported server type/format an error ``Check`` is appended to ``run``.
     """
     ibis = _import_ibis()
     config = Config.resolve(config)
