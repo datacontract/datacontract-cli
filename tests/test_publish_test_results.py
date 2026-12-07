@@ -8,7 +8,7 @@ class _Response:
     headers = {}
 
 
-def test_publish_omits_skipped_checks(monkeypatch):
+def test_publish_sends_skipped_checks(monkeypatch):
     monkeypatch.setenv("ENTROPY_DATA_API_KEY", "test-key")
     run = Run.create_run()
     run.dataContractId = "orders"
@@ -32,9 +32,10 @@ def test_publish_omits_skipped_checks(monkeypatch):
 
     assert publish_test_results_to_entropy_data(run, "https://api.entropy-data.com/api/test-results", True)
 
-    assert [check["type"] for check in posted["body"]["checks"]] == ["field_type"]
-    # the run itself keeps every check, so the local report still shows what was skipped
-    assert [check.type for check in run.checks] == ["field_type", "field_unique"]
+    assert [(check["type"], check["result"]) for check in posted["body"]["checks"]] == [
+        ("field_type", "passed"),
+        ("field_unique", "skipped"),
+    ]
 
 
 def _publish_and_capture(monkeypatch, publish_url: str) -> dict:

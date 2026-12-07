@@ -19,6 +19,8 @@ def test_soda_connection_error_result_is_failed(monkeypatch):
     assert any(check.result == ResultEnum.failed and check.engine == "datacontract-cli" for check in run.checks), (
         "Expected a failed ibis check for the unreachable server"
     )
+    unrun = [check for check in run.checks if check.key]
+    assert unrun and {(check.result, check.reason) for check in unrun} == {(ResultEnum.skipped, None)}
 
 
 def test_soda_connection_error_cli_exit_code(monkeypatch):
