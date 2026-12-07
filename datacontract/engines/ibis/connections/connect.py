@@ -630,7 +630,7 @@ def _connect_mysql_via_duckdb(ibis, server: Server, run: Run, config: Config, un
     macOS/Linux wheels, needing system MySQL client libraries to build). Routing
     through DuckDB keeps the install pure-pip: DuckDB ATTACHes the MySQL database
     read-only and makes it the default, so the rest of the engine works unchanged.
-    The checks run against the MySQL tables directly instead of a copy.
+    The checks run against the MySQL tables directly.
     """
     import duckdb
 
