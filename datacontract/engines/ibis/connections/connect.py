@@ -102,9 +102,10 @@ def connect_ibis(
 
     if server_type == "dataframe":
         if spark is None:
-            run.log_warn(
+            _unsupported(
+                run,
                 "Server type dataframe only works with the Python library and requires a Spark session, "
-                "please provide one with the DataContract class"
+                "please provide one with the DataContract class",
             )
             return None
         return ibis.pyspark.connect(session=spark)
