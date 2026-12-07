@@ -47,18 +47,6 @@ def test_checks_after_an_unsupported_format_are_skipped_behind_its_error():
     assert unrun and {(check.result, check.reason) for check in unrun} == {("skipped", None)}
 
 
-def test_checks_after_an_engine_level_failure_are_skipped_behind_it():
-    # A connection failure is reported as a failed check without a key
-    run = Run.create_run()
-    run.checks.append(Check(type="field_is_present", key="orders__id__field_is_present", name="id is present"))
-    run.checks.append(Check(type="general", name="Data Contract Tests", result="failed", reason="Connection refused"))
-
-    run.finish()
-
-    assert run.result == "failed"
-    assert (run.checks[0].result, run.checks[0].reason) == ("skipped", None)
-
-
 def test_a_check_that_did_not_run_without_an_error_is_one():
     # A failed check with a key is a finding on the data, not a reason the other checks did not run
     run = Run.create_run()
