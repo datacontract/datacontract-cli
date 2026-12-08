@@ -35,7 +35,7 @@ from datacontract.engines.ibis.ibis_check_execute import build_check_stubs, exec
 from datacontract.lint.resolve import _SafeLoaderNoTimestamp
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import Check, ResultEnum, Run
-from datacontract.model.server import resolve_server_overrides
+from datacontract.model.server import normalize_server_format, resolve_server_overrides
 
 
 def execute_data_contract_test(
@@ -68,7 +68,7 @@ def execute_data_contract_test(
     if server_name is None and data_contract.servers is not None and len(data_contract.servers) > 0:
         server_name = data_contract.servers[0].server
     server = resolve_server_overrides(get_server(data_contract, server_name), config, run)
-    server = _resolve_server_variables(server, variables)
+    server = normalize_server_format(_resolve_server_variables(server, variables))
     try:
         # Leave unselected schemas untouched: their variables need not be set.
         runtime_schemas = [

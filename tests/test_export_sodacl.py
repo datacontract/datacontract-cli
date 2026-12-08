@@ -144,6 +144,27 @@ def test_a_rule_with_several_operators_becomes_one_check_per_operator():
     ]
 
 
+def test_the_server_format_is_matched_regardless_of_case():
+    contract = OpenDataContractStandard(
+        servers=[Server(server="files", type="local", format="CSV")],
+        schema=[SchemaObject(name="orders", properties=[SchemaProperty(name="id", logicalType="integer")])],
+    )
+
+    exported = yaml.safe_load(SodaExporter(export_format="sodacl").export(contract, "all", "files", "auto", None))
+
+    # CSV columns are read as text, so there is no type check, and presence is checked on the raw view
+    assert exported == {
+        'checks for "orders__raw__"': [
+            {
+                "schema": {
+                    "name": "orders__id__field_is_present",
+                    "fail": {"when required column missing": ["id"]},
+                }
+            }
+        ]
+    }
+
+
 def test_export_sodacl_numeric_retention():
     """Test that numeric retention values with unit (ODCS style) are handled correctly.
 
