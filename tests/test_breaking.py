@@ -662,6 +662,73 @@ def _keyed(*names):
         pytest.param(_contract(_keyed()), _contract(_keyed("a")), {Direction.TIGHTENS}, id="key-added"),
         pytest.param(_contract(_keyed("a", "b")), _contract(_keyed("a", "b", "c")), {Direction.BOTH}, id="key-widened"),
         pytest.param(_contract(_keyed("a")), _contract(_keyed("a", "b")), {Direction.BOTH}, id="key-made-composite"),
+        # Tables and columns named like contract fields are still tables and columns (#1878)
+        pytest.param(
+            _contract([{"name": "orders", "properties": [{"name": "quality", "logicalType": "string"}]}]),
+            _contract([{"name": "orders", "properties": [{"name": "quality", "logicalType": "integer"}]}]),
+            {Direction.BOTH},
+            id="column-named-quality",
+        ),
+        pytest.param(
+            _contract([{"name": "quality", "properties": [{"name": "score", "logicalType": "string"}]}]),
+            _contract([{"name": "quality", "properties": [{"name": "score", "logicalType": "integer"}]}]),
+            {Direction.BOTH},
+            id="table-named-quality",
+        ),
+        pytest.param(
+            _contract([{"name": "orders", "properties": [{"name": "id"}, {"name": "required"}]}]),
+            _contract([{"name": "orders", "properties": [{"name": "id"}]}]),
+            {Direction.LOOSENS},
+            id="column-named-required-removed",
+        ),
+        pytest.param(
+            _contract([{"name": "orders", "properties": [{"name": "id"}, {"name": "physicalName"}]}]),
+            _contract([{"name": "orders", "properties": [{"name": "id"}]}]),
+            {Direction.LOOSENS},
+            id="column-named-physicalName-removed",
+        ),
+        pytest.param(
+            _contract([{"name": "orders", "properties": [{"name": "relationships", "logicalType": "string"}]}]),
+            _contract([{"name": "orders", "properties": [{"name": "relationships", "logicalType": "integer"}]}]),
+            {Direction.BOTH},
+            id="column-named-relationships",
+        ),
+        pytest.param(
+            _contract([{"name": "orders", "properties": [{"name": "relationships", "logicalType": "string"}]}]),
+            _contract(
+                [
+                    {
+                        "name": "orders",
+                        "properties": [{"name": "relationships", "logicalType": "string", "description": "x"}],
+                    }
+                ]
+            ),
+            set(),
+            id="column-named-relationships-described",
+        ),
+        pytest.param(
+            _contract(
+                _orders(name="quality", quality=[{"type": "library", "metric": "nullValues", "mustBeLessThan": 1}])
+            ),
+            _contract(
+                _orders(name="quality", quality=[{"type": "library", "metric": "nullValues", "mustBeLessThan": 5}])
+            ),
+            {Direction.LOOSENS},
+            id="quality-rule-on-column-named-quality",
+        ),
+        pytest.param(
+            _contract(
+                _orders(logicalType="map", map={"key": {"logicalType": "string"}, "value": {"logicalType": "integer"}})
+            ),
+            _contract(
+                _orders(
+                    logicalType="map",
+                    map={"key": {"logicalType": "string"}, "value": {"logicalType": "integer", "required": True}},
+                )
+            ),
+            {Direction.TIGHTENS},
+            id="map-value-made-required",
+        ),
     ],
 )
 def test_change_direction(v1, v2, directions):
