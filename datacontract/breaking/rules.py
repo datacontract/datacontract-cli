@@ -269,11 +269,10 @@ class RelationshipChangedRule(BreakingChangeRule):
     rule_id = "relationship-changed"
 
     def evaluate(self, entry: ChangelogEntry, before: dict, after: dict) -> RuleEvaluation | None:
-        owner_and_field = _owner_and_field(entry.path, before, after)
-        if owner_and_field is None or not owner_and_field[1].startswith("relationships."):
+        owner, below_owner = _owner_and_field(entry.path, before, after) or (None, "")
+        if not below_owner.startswith("relationships."):
             return None
-        owner, field = owner_and_field
-        rest = field.removeprefix("relationships.")
+        rest = below_owner.removeprefix("relationships.")
         container = f"{owner}.relationships"
         relationships = {**(_lookup(before, container) or {}), **(_lookup(after, container) or {})}
         # A relationship key may contain dots (customers.id), so match it against the known keys.
@@ -361,12 +360,10 @@ class QualityConstraintRule(BreakingChangeRule):
     )
 
     def evaluate(self, entry: ChangelogEntry, before: dict, after: dict) -> RuleEvaluation | None:
-        owner_and_field = _owner_and_field(entry.path, before, after)
-        if owner_and_field is None or not owner_and_field[1].startswith("quality."):
+        quality_path, below_owner = _owner_and_field(entry.path, before, after) or (None, "")
+        if not below_owner.startswith("quality."):
             return None
-        quality_path, field = owner_and_field
-        rule_path = field.removeprefix("quality.")
-        name, _, field = rule_path.partition(".")
+        name, _, field = below_owner.removeprefix("quality.").partition(".")
         old_rule, new_rule = (
             rule if isinstance(rule, dict) else {}
             for rule in (_lookup(tree, f"{quality_path}.quality.{name}") for tree in (before, after))
@@ -477,11 +474,7 @@ def _lookup(tree, path: str):
 
 
 def _owner_and_field(path: str, before: dict, after: dict) -> tuple[str, str] | None:
-    """The schema, property, items or map key/value object a changelog path belongs to, and the field path below it.
-
-    Walks the contracts instead of searching the path for words like quality, so a table or column
-    named quality, relationships or required is still a table or column. Names may contain dots.
-    """
+    """The schema, property, items or map key/value object a changelog path belongs to, and the field path below it."""
     if not path.startswith("schema."):
         return None
     nodes = [tree.get("schema") for tree in (before, after)]
