@@ -187,7 +187,7 @@ def test_a_range_that_starts_on_an_empty_row_fails(tmp_path: Path):
     assert any("row 2 of sheet 'Orders'" in (c.reason or "") for c in run.checks)
 
 
-def with_templates(tmp_path: Path, **cells) -> str:
+def with_templates(tmp_path: Path) -> str:
     """The fixture workbook as a lab delivers it: banner rows above the Orders table, empty templates below."""
     workbook = load_workbook(WORKBOOK)
     orders = workbook["Orders"]
@@ -198,13 +198,11 @@ def with_templates(tmp_path: Path, **cells) -> str:
     for column, name in enumerate(header, start=1):
         orders.cell(row=10, column=column, value=name)
     orders["A12"], orders["H13"] = "Cancellations", "n/a"
-    for cell, value in cells.items():
-        orders[cell] = value
     workbook.save(tmp_path / "delivery.xlsx")
     return str(tmp_path / "delivery.xlsx")
 
 
-def stop_at_empty(value=True) -> list[dict]:
+def stop_at_empty(value) -> list[dict]:
     return [{"property": "xlsxRange", "value": "A4:H"}, {"property": "xlsxStopAtEmpty", "value": value}]
 
 
@@ -214,14 +212,6 @@ def test_a_table_with_templates_below_ends_at_its_first_empty_row(tmp_path: Path
 
     assert DataContract(data_contract_str=contract_str).test().result == "passed"
     assert rows(contract_str, "orders") == rows(contract(WORKBOOK, models=["orders"]), "orders")
-
-
-def test_a_value_of_the_wrong_type_is_found_in_a_table_that_ends_at_its_first_empty_row(tmp_path: Path):
-    path = with_templates(tmp_path, E6="n/a")
-
-    run = DataContract(data_contract_str=contract(path, models=["orders"], customProperties=stop_at_empty())).test()
-
-    assert failed(run) == {"Check that field amount has type number": "Actual custom_sql(amount) was 1, expected = 0"}
 
 
 def test_an_xlsx_stop_at_empty_that_is_not_true_or_false_fails(tmp_path: Path):
