@@ -283,11 +283,18 @@ def create_checks(
         checks.extend(_relationship_checks(schema_obj, data_contract.schema_, server))
     checks.extend(_to_servicelevel_checks(data_contract, server))
     checks = [c for c in checks if c is not None]
-    # Schema and service level checks cannot declare an ODCS dimension, so fill
-    # in the one they measure. A rule that declared its own keeps it.
+    # Several rules can make the same kind of check, such as two invalidValues rules on one
+    # field or two freshness entries on one element. The later ones are numbered, so every
+    # check gets a result of its own.
+    occurrences: dict[str, int] = {}
     for check in checks:
+        # Schema and service level checks cannot declare an ODCS dimension, so fill
+        # in the one they measure. A rule that declared its own keeps it.
         if check.dimension is None:
             check.dimension = default_dimension(check.type)
+        occurrences[check.key] = occurrences.get(check.key, 0) + 1
+        if occurrences[check.key] > 1:
+            check.key = f"{check.key}__{occurrences[check.key]}"
     return checks
 
 
@@ -521,6 +528,8 @@ def _to_schema_checks(
                 )
             )
 
+        # The checks of an exclusive bound get keys of their own, so they do not collide with
+        # minimum and maximum, or with each other when both bounds are set.
         exclusive_minimum = _get_logical_type_option(prop, "exclusiveMinimum")
         if exclusive_minimum is not None:
             checks.append(
@@ -529,6 +538,7 @@ def _to_schema_checks(
                     field,
                     "field_minimum",
                     name=f"Check that field {field} has a minimum of {exclusive_minimum}",
+                    key=f"{model}__{field}__field_exclusive_minimum",
                     valid_min=exclusive_minimum,
                 )
             )
@@ -538,6 +548,7 @@ def _to_schema_checks(
                     field,
                     "field_not_equal",
                     name=f"Check that field {field} is not equal to {exclusive_minimum}",
+                    key=f"{model}__{field}__field_not_equal_exclusive_minimum",
                     invalid_values=[exclusive_minimum],
                 )
             )
@@ -550,6 +561,7 @@ def _to_schema_checks(
                     field,
                     "field_maximum",
                     name=f"Check that field {field} has a maximum of {exclusive_maximum}",
+                    key=f"{model}__{field}__field_exclusive_maximum",
                     valid_max=exclusive_maximum,
                 )
             )
@@ -559,6 +571,7 @@ def _to_schema_checks(
                     field,
                     "field_not_equal",
                     name=f"Check that field {field} is not equal to {exclusive_maximum}",
+                    key=f"{model}__{field}__field_not_equal_exclusive_maximum",
                     invalid_values=[exclusive_maximum],
                 )
             )
@@ -855,10 +868,11 @@ def _invalid_count_check(
     threshold_is_percent=False,
     severity=None,
     dimension=None,
+    key=None,
     **kwargs,
 ) -> CheckSpec:
     return CheckSpec(
-        key=f"{model}__{field}__{check_type}",
+        key=key or f"{model}__{field}__{check_type}",
         category=category,
         type=check_type,
         name=name,
@@ -1173,7 +1187,10 @@ def _quality_metric_check(model, field, quality: DataQuality, threshold: Thresho
             col_joined = ", ".join(cols or [])
             return [
                 CheckSpec(
-                    key=f"{model}__model_duplicate_values",
+                    # The columns tell the duplicate checks of one schema apart
+                    key=f"{model}__{'__'.join(cols)}__model_duplicate_values"
+                    if cols
+                    else f"{model}__model_duplicate_values",
                     category="quality",
                     type="model_duplicate_values",
                     name=f"Check that model {model} has {threshold.describe('duplicate_count')} for columns {col_joined}",

@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from functools import cache
 from typing import List, Optional
 
@@ -123,9 +123,25 @@ def execute_ibis_checks(
         run.log_warn("Cannot run the checks, as the data contract is invalid")
         return
 
+    # A result is recorded by key, so checks that share one cannot be told apart. They
+    # are reported as errors with a warning instead of passing on another check's result.
+    repeated = {key for key, count in Counter(spec.key for spec in specs).items() if count > 1}
+    for key in sorted(repeated):
+        names = ", ".join(f"'{spec.name}'" for spec in specs if spec.key == key)
+        run.log_warn(
+            f"The checks {names} have the same key '{key}', so they are not run. Please report this "
+            "at https://github.com/datacontract/datacontract-cli/issues."
+        )
+        for check in run.checks:
+            if check.key == key:
+                check.result = ResultEnum.error
+                check.reason = f"Another check has the same key '{key}', so their results cannot be told apart."
+
     # Checks the new engine cannot run (e.g. raw SodaCL) get their preset result.
     executable: List[CheckSpec] = []
     for spec in specs:
+        if spec.key in repeated:
+            continue
         if spec.metric == MetricType.UNSUPPORTED:
             set_result(run, spec.key, ResultEnum(spec.preset_result or "warning"), spec.preset_reason)
         else:
