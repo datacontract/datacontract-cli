@@ -283,9 +283,9 @@ def create_checks(
         checks.extend(_relationship_checks(schema_obj, data_contract.schema_, server))
     checks.extend(_to_servicelevel_checks(data_contract, server))
     checks = [c for c in checks if c is not None]
-    # Several quality rules can make the same kind of check, such as two invalidValues rules
-    # on one field. The later ones are numbered, so every check gets a result of its own.
-    # Other checks are not renamed: a repeated key there is a bug the test run warns about.
+    # Several rules can make the same kind of check, such as two invalidValues rules on one
+    # field or two freshness entries on one element. The later ones are numbered, so every
+    # check gets a result of its own.
     occurrences: dict[str, int] = {}
     for check in checks:
         # Schema and service level checks cannot declare an ODCS dimension, so fill
@@ -293,7 +293,7 @@ def create_checks(
         if check.dimension is None:
             check.dimension = default_dimension(check.type)
         occurrences[check.key] = occurrences.get(check.key, 0) + 1
-        if occurrences[check.key] > 1 and check.quality_definition is not None:
+        if occurrences[check.key] > 1:
             check.key = f"{check.key}__{occurrences[check.key]}"
     return checks
 

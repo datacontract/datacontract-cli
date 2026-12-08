@@ -5,6 +5,7 @@ from dataclasses import replace
 from datacontract.data_contract import DataContract
 from datacontract.engines import data_contract_test
 from datacontract.engines.checks.create_checks import create_checks
+from datacontract.lint.resolve import resolve_data_contract
 
 CONTRACT = """apiVersion: v3.1.0
 kind: DataContract
@@ -118,7 +119,32 @@ def test_rules_of_the_same_metric_get_their_own_result(tmp_path):
     assert checks["orders__row_count__2"] == ("failed", "Actual row_count(orders) was 3, expected < 2")
 
 
-def test_checks_that_still_share_a_key_fail_alone_with_a_warning(tmp_path, monkeypatch):
+def test_two_freshness_entries_on_one_element_get_their_own_key():
+    contract = resolve_data_contract(
+        data_contract_str=CONTRACT.format(path="orders.csv", amount="", quality="      []")
+        + """slaProperties:
+  - property: freshness
+    value: 1
+    unit: d
+    element: orders.id
+    driver: operational
+  - property: freshness
+    value: 7
+    unit: d
+    element: orders.id
+    driver: regulatory
+"""
+    )
+
+    checks = create_checks(contract, contract.servers[0])
+
+    assert [check.key for check in checks if check.type == "servicelevel_freshness"] == [
+        "orders__id__servicelevel_freshness",
+        "orders__id__servicelevel_freshness__2",
+    ]
+
+
+def test_checks_that_still_share_a_key_are_errors_with_a_warning(tmp_path, monkeypatch):
     # A safety net in case a future check reuses a key: repeat the row count check by hand
     def create_checks_with_a_repeated_key(*args, **kwargs):
         specs = create_checks(*args, **kwargs)
@@ -135,7 +161,7 @@ def test_checks_that_still_share_a_key_fail_alone_with_a_warning(tmp_path, monke
 
     results = _results(run)
     reason = "Another check has the same key 'orders__row_count', so their results cannot be told apart."
-    assert results["Check that model orders has row_count > 0"] == ("failed", reason)
-    assert results["A second row count check"] == ("failed", reason)
+    assert results["Check that model orders has row_count > 0"] == ("error", reason)
+    assert results["A second row count check"] == ("error", reason)
     assert results["Check that field id has no missing values"] == ("passed", None)
     assert any(log.level == "WARN" and "orders__row_count" in log.message for log in run.logs)
