@@ -682,6 +682,12 @@ def _keyed(*names):
             id="column-named-required-removed",
         ),
         pytest.param(
+            _contract([{"name": "orders", "properties": [{"name": "id"}, {"name": "physicalName"}]}]),
+            _contract([{"name": "orders", "properties": [{"name": "id"}]}]),
+            {Direction.LOOSENS},
+            id="column-named-physicalName-removed",
+        ),
+        pytest.param(
             _contract([{"name": "orders", "properties": [{"name": "relationships", "logicalType": "string"}]}]),
             _contract([{"name": "orders", "properties": [{"name": "relationships", "logicalType": "integer"}]}]),
             {Direction.BOTH},

@@ -77,9 +77,9 @@ class PhysicalNameChangedRule(BreakingChangeRule):
     rule_id = "physical-name-changed"
 
     def evaluate(self, entry: ChangelogEntry, before: dict, after: dict) -> RuleEvaluation | None:
-        if not entry.path.startswith("schema.") or not entry.path.endswith(".physicalName"):
+        owner, below_owner = _owner_and_field(entry.path, before, after) or (None, "")
+        if below_owner != "physicalName":
             return None
-        owner = entry.path.removesuffix(".physicalName")
         # Schema and property names may contain dots (sales.orders).
         name = owner.rsplit(".properties.", 1)[1] if ".properties." in owner else owner.removeprefix("schema.")
         direction = Direction.UNTESTED if (entry.old_value or name) == (entry.new_value or name) else Direction.BOTH
