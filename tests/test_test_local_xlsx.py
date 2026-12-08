@@ -187,6 +187,44 @@ def test_a_range_that_starts_on_an_empty_row_fails(tmp_path: Path):
     assert any("row 2 of sheet 'Orders'" in (c.reason or "") for c in run.checks)
 
 
+def with_templates(tmp_path: Path) -> str:
+    """The fixture workbook as a lab delivers it: banner rows above the Orders table, empty templates below."""
+    workbook = load_workbook(WORKBOOK)
+    orders = workbook["Orders"]
+    orders.insert_rows(1, 3)
+    orders["A1"], orders["A2"], orders["A3"] = "==== Orders export ====", "Study 123", "===="
+    header = [cell.value for cell in orders[4]]
+    orders["A9"] = "Returns"
+    for column, name in enumerate(header, start=1):
+        orders.cell(row=10, column=column, value=name)
+    orders["A12"], orders["H13"] = "Cancellations", "n/a"
+    workbook.save(tmp_path / "delivery.xlsx")
+    return str(tmp_path / "delivery.xlsx")
+
+
+def stop_at_empty(value) -> list[dict]:
+    return [{"property": "xlsxRange", "value": "A4:H"}, {"property": "xlsxStopAtEmpty", "value": value}]
+
+
+@pytest.mark.parametrize("value", [True, "true"])
+def test_a_table_with_templates_below_ends_at_its_first_empty_row(tmp_path: Path, value):
+    contract_str = contract(with_templates(tmp_path), models=["orders"], customProperties=stop_at_empty(value))
+
+    assert DataContract(data_contract_str=contract_str).test().result == "passed"
+    assert rows(contract_str, "orders") == rows(contract(WORKBOOK, models=["orders"]), "orders")
+
+
+def test_an_xlsx_stop_at_empty_that_is_not_true_or_false_fails(tmp_path: Path):
+    path = with_templates(tmp_path)
+
+    run = DataContract(
+        data_contract_str=contract(path, models=["orders"], customProperties=stop_at_empty("yes"))
+    ).test()
+
+    assert run.result != "passed"
+    assert any("xlsxStopAtEmpty" in (c.reason or "") for c in run.checks)
+
+
 def test_a_fraction_in_an_integer_column_is_not_rounded(tmp_path: Path):
     run = DataContract(data_contract_str=contract(edited(tmp_path, F3=1.5), models=["orders"])).test()
 

@@ -471,8 +471,9 @@ def create_xlsx_views(con, schema_obj: SchemaObject, model_path: str):
     """
     sheet = schema_obj.physicalName
     view = sheet or schema_obj.name
-    # Without stop_at_empty=false, read_xlsx stops at the first empty row and the rows below go unchecked
-    options = f"'{_sql_literal(model_path)}', header=true, stop_at_empty=false"
+    # read_xlsx stops at the first empty row unless told not to, which would leave the rows below unchecked
+    stop_at_empty = "true" if _xlsx_stop_at_empty(schema_obj) else "false"
+    options = f"'{_sql_literal(model_path)}', header=true, stop_at_empty={stop_at_empty}"
     if sheet:
         options += f", sheet='{_sql_literal(sheet)}'"
     cell_range = _xlsx_range(schema_obj)
@@ -573,6 +574,24 @@ def check_xlsx_header_row(con, model_path: str, sheet: Optional[str], cell_range
 def _xlsx_range(schema_obj: SchemaObject) -> Optional[str]:
     """The cells of the sheet to read, header row first, for a sheet whose header is not in its first row."""
     return next((c.value for c in schema_obj.customProperties or [] if c.property == "xlsxRange"), None)
+
+
+def _xlsx_stop_at_empty(schema_obj: SchemaObject) -> bool:
+    """Whether the table ends at its first empty row, for a sheet with notes or template sections below it.
+
+    Raises:
+        DataContractException: If the schema's xlsxStopAtEmpty is neither true nor false.
+    """
+    value = next((c.value for c in schema_obj.customProperties or [] if c.property == "xlsxStopAtEmpty"), False)
+    if isinstance(value, str) and value.lower() in ("true", "false"):
+        value = value.lower() == "true"
+    if not isinstance(value, bool):
+        raise DataContractException(
+            type="xlsx-connection",
+            name="invalid_xlsx_stop_at_empty",
+            reason=f"The xlsxStopAtEmpty of schema '{schema_obj.name}' is '{value}', but must be true or false.",
+        )
+    return value
 
 
 def _cell_value(column: str, sql_type: str, inferred_type: str) -> str:

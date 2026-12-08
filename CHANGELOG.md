@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract import odata` imports singletons (selected with `--resource`), foreign-key relationships, and complex, collection and enum fields (#1842 @jahlen)
 - `datacontract import` commands that produce `examples` accept `--no-examples` to leave them out (#1843)
 - `datacontract test` against Databricks requests the OAuth scopes set in `DATACONTRACT_DATABRICKS_SCOPES` for a service principal or profile, so it works with an OAuth secret limited to `sql`
+- `datacontract test` against Excel workbooks reads a sheet only down to the first empty row of its table when the schema sets the `xlsxStopAtEmpty` custom property
 
 ### Changed
 - `datacontract test --tag` also selects the schema and quality checks of a schema or property with a matching tag
