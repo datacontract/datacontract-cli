@@ -338,3 +338,14 @@ def test_to_dbt_models_server_falls_back_to_literal_dialect():
     )
     col = yaml.safe_load(to_dbt_models_yaml(data_contract, server="snowflake"))["models"][0]["columns"][0]
     assert col["data_type"] == "NUMBER"
+
+
+def test_to_dbt_models_untyped_column_has_no_type_or_tests():
+    data_contract = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        id="exp",
+        schema=[SchemaObject(name="orders", properties=[SchemaProperty(name="note")])],
+    )
+    col = yaml.safe_load(to_dbt_models_yaml(data_contract))["models"][0]["columns"][0]
+    assert col == {"name": "note"}
