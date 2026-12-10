@@ -126,7 +126,10 @@ def _to_dbt_source_table(
 
     if model_value.description is not None:
         dbt_model["description"] = model_value.description.strip().replace("\n", " ")
-    columns = _to_columns(odcs, model_value.properties or [], False, adapter_type)
+    primary_key = _primary_key(model_value)
+    if len(primary_key) > 1:
+        dbt_model["data_tests"] = _composite_key_tests(primary_key)
+    columns = _to_columns(odcs, model_value.properties or [], False, adapter_type, primary_key)
     if columns:
         dbt_model["columns"] = columns
     return dbt_model
@@ -154,26 +157,25 @@ def _to_dbt_model(
     if schema_object.description is not None:
         dbt_model["description"] = schema_object.description.strip().replace("\n", " ")
 
-    # Handle model-level primaryKey from properties
-    primary_key_columns = []
-    if schema_object.properties:
-        for prop in schema_object.properties:
-            if prop.primaryKey:
-                primary_key_columns.append(prop.name)
-
-    if len(primary_key_columns) > 1:
-        # Multiple columns: use dbt_utils.unique_combination_of_columns
-        dbt_model["data_tests"] = [
-            {"dbt_utils.unique_combination_of_columns": {"arguments": {"combination_of_columns": primary_key_columns}}}
-        ]
+    primary_key = _primary_key(schema_object)
+    if len(primary_key) > 1:
+        dbt_model["data_tests"] = _composite_key_tests(primary_key)
 
     columns = _to_columns(
-        odcs, schema_object.properties or [], _supports_constraints(model_type), adapter_type, primary_key_columns
+        odcs, schema_object.properties or [], _supports_constraints(model_type), adapter_type, primary_key
     )
     if columns:
         dbt_model["columns"] = columns
 
     return dbt_model
+
+
+def _primary_key(schema_object: SchemaObject) -> List[str]:
+    return [prop.name for prop in schema_object.properties or [] if prop.primaryKey]
+
+
+def _composite_key_tests(primary_key: List[str]) -> list:
+    return [{"dbt_utils.unique_combination_of_columns": {"arguments": {"combination_of_columns": primary_key}}}]
 
 
 def _to_dbt_model_type(model_type: Optional[str]):
