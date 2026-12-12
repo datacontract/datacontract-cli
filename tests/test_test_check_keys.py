@@ -1,4 +1,4 @@
-"""Every check gets its own result, also when several checks of a schema are alike (#1876)."""
+"""Every check gets its own result, also when several checks are alike (#1876)."""
 
 from datacontract.data_contract import DataContract
 from datacontract.engines.checks.create_checks import create_checks
@@ -65,6 +65,10 @@ def test_duplicate_checks_on_different_columns_get_their_own_result(tmp_path):
     )
     assert results["Check that model orders has duplicate_count = 0 for columns id"] == ("passed", None)
     assert run.result == "failed"
+    assert [check.key for check in run.checks if check.type == "model_duplicate_values"] == [
+        "orders__status__model_duplicate_values",
+        "orders__id__model_duplicate_values",
+    ]
 
 
 def test_both_exclusive_bounds_pass_on_values_between_them(tmp_path):

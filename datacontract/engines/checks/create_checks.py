@@ -283,9 +283,7 @@ def create_checks(
         checks.extend(_relationship_checks(schema_obj, data_contract.schema_, server))
     checks.extend(_to_servicelevel_checks(data_contract, server))
     checks = [c for c in checks if c is not None]
-    # Several rules can make the same kind of check, such as two invalidValues rules on one
-    # field or two freshness entries on one element. The later ones are numbered, so every
-    # check gets a result of its own.
+    # Number repeated keys (two invalidValues rules on one field), as results are recorded by key
     occurrences: dict[str, int] = {}
     for check in checks:
         # Schema and service level checks cannot declare an ODCS dimension, so fill
