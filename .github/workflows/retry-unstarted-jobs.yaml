@@ -30,13 +30,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          set -euo pipefail
-
-          failed=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
-                     --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
-                                   | {name, started: (.conclusion != "cancelled" or (.steps | length) > 0)}' \
-                   | jq -s .)
+          branch_head=$(gh api "repos/$HEAD_REPO/commits/$HEAD_BRANCH" --jq .sha || true)
+          if [ "$branch_head" != "$HEAD_SHA" ]; then
+            echo "$HEAD_BRANCH no longer points at $HEAD_SHA; not retrying run $RUN_ID."
+            exit 0
+          fi
+          failed=$(gh run view "$RUN_ID" --attempt "$ATTEMPT" --json jobs \
+                     --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
+                                    | {name, started: (.conclusion != "cancelled" or (.steps | length) > 0)}]')
           if [ "$(jq length <<<"$failed")" -eq 0 ]; then
             echo "Attempt $ATTEMPT of run $RUN_ID has no failed jobs."
             exit 0
