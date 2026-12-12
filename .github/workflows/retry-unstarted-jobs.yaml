@@ -1,8 +1,10 @@
 name: Retry unstarted jobs
 
-# GitHub cancels a job after 15 minutes when no hosted runner picks it up, which
-# happens regularly on the macOS arm64 runners. Re-run a failed CI run when such
-# jobs are its only failures, so that a red CI still means a failing test.
+# GitHub cancels a job after 15 minutes when no hosted runner picks it up. Since
+# November 2026, GitHub has been short of macOS arm64 runners, so this happens
+# regularly: https://github.com/orgs/community/discussions/211885
+# Re-run a failed CI run when such jobs are its only failures, so that a red CI
+# still means a failing test.
 
 on:
   workflow_run:
