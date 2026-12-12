@@ -233,6 +233,7 @@ def test_duplicate_values_model_counts_tuples_with_physical_names(percent_connec
     checks = run_quality_checks(percent_connection, "SALES", schema)
 
     check = check_by_type(checks, "model_duplicate_values")
+    assert check.key == "ORDERS__status__line__model_duplicate_values"
     assert check.result == ResultEnum.passed
     assert check.diagnostics["value"] == 2
 

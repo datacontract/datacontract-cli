@@ -1309,7 +1309,7 @@ def test_schema_level_duplicate_values():
         "SELECT COUNT(*) AS metric_value FROM (SELECT tenant_id, order_id FROM {{ ref('orders') }} "
         "WHERE tenant_id IS NOT NULL AND order_id IS NOT NULL GROUP BY tenant_id, order_id HAVING COUNT(*) > 1)"
     ) in singulars[0].sql
-    assert '"check": "orders__model_duplicate_values"' in singulars[0].sql
+    assert '"check": "orders__tenant_id__order_id__model_duplicate_values"' in singulars[0].sql
 
     _, singulars, _ = _generate_for_properties(
         [SchemaProperty(name="tenant_id", primaryKey=True), SchemaProperty(name="order_id", primaryKey=True)],
@@ -2388,10 +2388,10 @@ def test_integration_library_metrics(tmp_path: Path, rows: str, expected: str):
     assert sorted(c.key for c in result.run.checks) == [
         "orders__customer_id__field_duplicate_values",
         "orders__customer_id__field_null_values",
-        "orders__model_duplicate_values",
         "orders__note__field_missing_values",
         "orders__order_id__field_duplicate_values",
         "orders__order_id__field_null_values",
+        "orders__order_id__status__model_duplicate_values",
         "orders__status__field_invalid_values",
         "orders__status__field_invalid_values",
     ]
