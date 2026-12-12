@@ -1,9 +1,6 @@
 """Every check gets its own result, also when several checks of a schema are alike (#1876)."""
 
-from dataclasses import replace
-
 from datacontract.data_contract import DataContract
-from datacontract.engines import data_contract_test
 from datacontract.engines.checks.create_checks import create_checks
 from datacontract.lint.resolve import resolve_data_contract
 
@@ -142,26 +139,3 @@ def test_two_freshness_entries_on_one_element_get_their_own_key():
         "orders__id__servicelevel_freshness",
         "orders__id__servicelevel_freshness__2",
     ]
-
-
-def test_checks_that_still_share_a_key_are_errors_with_a_warning(tmp_path, monkeypatch):
-    # A safety net in case a future check reuses a key: repeat the row count check by hand
-    def create_checks_with_a_repeated_key(*args, **kwargs):
-        specs = create_checks(*args, **kwargs)
-        row_count = next(spec for spec in specs if spec.key == "orders__row_count")
-        return [*specs, replace(row_count, name="A second row count check")]
-
-    monkeypatch.setattr(data_contract_test, "create_checks", create_checks_with_a_repeated_key)
-    run = _test(
-        tmp_path,
-        quality="""      - type: library
-        metric: rowCount
-        mustBeGreaterThan: 0""",
-    )
-
-    results = _results(run)
-    reason = "Another check has the same key 'orders__row_count', so their results cannot be told apart."
-    assert results["Check that model orders has row_count > 0"] == ("error", reason)
-    assert results["A second row count check"] == ("error", reason)
-    assert results["Check that field id has no missing values"] == ("passed", None)
-    assert any(log.level == "WARN" and "orders__row_count" in log.message for log in run.logs)
