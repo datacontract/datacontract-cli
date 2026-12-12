@@ -43,7 +43,7 @@ Example (schema list, inserting "customers" before "orders"):
 Current hardcoded natural keys:
 schema[]                                SchemaObject   -> .name     (required: [name])
 schema[].properties[]                   SchemaProperty -> .name     (required: [name], recursive)
-slaProperties[]                          SLAProperty    -> .property
+slaProperties[]                          SLAProperty    -> .id, else .property:.element, else .property
 slaProperties[].customProperties[]       CustomProperty -> .property
 slaProperties[].authoritativeDefinitions[] AuthoritativeDefinition -> .url
 schema[].properties[].enum[]             EnumValue      -> .value (or .id)
@@ -80,6 +80,29 @@ def _normalize_by(items: list[dict], key_field: str) -> dict:
     for i, item in enumerate(items):
         key = item.get(key_field, f"[{i}]")
         result[key] = {k: v for k, v in item.items() if k != key_field}
+    return result
+
+
+def _normalize_sla_properties(items: list[dict]) -> dict:
+    """Key slaProperties by id, else property:element, else property; a clashing key gets a [n] suffix.
+
+    An entry keyed by anything but its bare property keeps the property in its value.
+    """
+    result = {}
+    for i, item in enumerate(items):
+        prop, element = item.get("property"), item.get("element")
+        if item.get("id") is not None:
+            base = str(item["id"])
+        elif prop is not None and element:
+            base = f"{prop}:{element}"
+        else:
+            base = prop if prop is not None else f"[{i}]"
+        key, n = base, 0
+        while key in result:
+            n += 1
+            key = f"{base}[{n}]"
+        keyed_by_property = key == prop and item.get("id") is None
+        result[key] = {k: v for k, v in item.items() if k != "property"} if keyed_by_property else item
     return result
 
 
@@ -225,7 +248,7 @@ def normalize(contract: dict) -> dict:
         out["schema"] = normalized_schema
 
     if "slaProperties" in out and isinstance(out["slaProperties"], list):
-        sla_properties = _normalize_by(out["slaProperties"], "property")
+        sla_properties = _normalize_sla_properties(out["slaProperties"])
         for entry in sla_properties.values():
             if isinstance(entry.get("customProperties"), list):
                 entry["customProperties"] = _normalize_by(entry["customProperties"], "property")
@@ -283,7 +306,24 @@ def normalize_pair(v1: dict, v2: dict) -> tuple[dict, dict]:
     """Normalize two versions of a contract, giving each quality rule the same key in both."""
     n1, n2 = normalize(v1), normalize(v2)
     _pair_owners(n1.get("schema"), n2.get("schema"))
+    _pair_sla_properties(n1.get("slaProperties"), n2.get("slaProperties"))
     return n1, n2
+
+
+def _pair_sla_properties(slas1, slas2):
+    """Report a property's lone entry that only changed element as one change, not a removal and an addition."""
+    if not isinstance(slas1, dict) or not isinstance(slas2, dict):
+        return
+    only1 = {k: v for k, v in slas1.items() if k not in slas2}
+    only2 = {k: v for k, v in slas2.items() if k not in slas1}
+    for prop in {v.get("property", k) for k, v in (*only1.items(), *only2.items())}:
+        old = [k for k, v in only1.items() if v.get("property", k) == prop and "id" not in v]
+        new = [k for k, v in only2.items() if v.get("property", k) == prop and "id" not in v]
+        if len(old) == len(new) == 1:
+            entry = slas2.pop(new[0])
+            if old[0] == prop:
+                entry = {k: v for k, v in entry.items() if k != "property"}
+            slas2[old[0]] = entry
 
 
 def _pair_owners(owners1, owners2):

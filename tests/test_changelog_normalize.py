@@ -149,6 +149,50 @@ class TestNormalize:
         assert "availability" in result["slaProperties"]
         assert result["slaProperties"]["availability"] == {"value": "99.9%"}
 
+    def test_repeated_sla_property_keyed_by_element(self):
+        contract = _contract(
+            slaProperties=[
+                {"property": "freshness", "value": 1, "element": "orders.updated_at"},
+                {"property": "freshness", "value": 24, "element": "customers.updated_at"},
+                {"property": "latency", "value": 5},
+            ]
+        )
+        result = normalize(contract)["slaProperties"]
+        assert set(result) == {"freshness:orders.updated_at", "freshness:customers.updated_at", "latency"}
+        assert result["freshness:orders.updated_at"]["value"] == 1
+
+    def test_sla_keys_do_not_depend_on_other_entries(self):
+        one = normalize(_contract(slaProperties=[{"property": "freshness", "value": 1, "element": "orders.a"}]))
+        two = normalize(
+            _contract(
+                slaProperties=[
+                    {"property": "freshness", "value": 1, "element": "orders.a"},
+                    {"property": "freshness", "value": 2, "element": "orders.b"},
+                ]
+            )
+        )
+        assert set(one["slaProperties"]) <= set(two["slaProperties"])
+
+    def test_sla_entries_with_same_property_and_element_stay_apart(self):
+        item = {"property": "freshness", "element": "orders.a"}
+        result = normalize(_contract(slaProperties=[{**item, "value": 1}, {**item, "value": 2}]))
+        assert len(result["slaProperties"]) == 2
+
+    def test_sla_id_equal_to_other_property_does_not_drop_it(self):
+        result = normalize(
+            _contract(slaProperties=[{"id": "latency", "property": "freshness"}, {"property": "latency", "value": 5}])
+        )
+        assert len(result["slaProperties"]) == 2
+
+    def test_sla_property_with_id_keyed_by_id(self):
+        contract = _contract(
+            slaProperties=[
+                {"id": "a", "property": "freshness", "value": 1},
+                {"id": "b", "property": "freshness", "value": 2},
+            ]
+        )
+        assert set(normalize(contract)["slaProperties"]) == {"a", "b"}
+
     def test_servers_keyed_by_server(self):
         contract = _contract(
             servers=[

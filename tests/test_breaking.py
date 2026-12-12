@@ -352,6 +352,24 @@ def _keyed(*names):
         ),
         pytest.param(_contract(sla=_retention("P2Y")), _contract(sla=_retention("P1Y")), set(), id="retention"),
         pytest.param(_contract(), _contract(sla=_freshness(1)), {Direction.TIGHTENS}, id="freshness-added"),
+        pytest.param(
+            _contract(sla=_freshness(1) + _freshness(24, element="orders.updated_at")),
+            _contract(sla=_freshness(48) + _freshness(24, element="orders.updated_at")),
+            {Direction.LOOSENS},
+            id="freshness-repeated-first-loosens",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1)),
+            _contract(sla=_freshness(1) + _freshness(24, element="orders.updated_at")),
+            {Direction.TIGHTENS},
+            id="freshness-second-added-first-unchanged",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1) + _freshness(1, element="orders.updated_at")),
+            _contract(sla=_freshness(1) + _freshness(48, element="orders.updated_at")),
+            {Direction.LOOSENS},
+            id="freshness-same-element-twice",
+        ),
         pytest.param(_contract(), _contract(sla=_freshness(1, element=None)), set(), id="freshness-added-unchecked"),
         pytest.param(
             _contract(sla=_freshness(24, element=None)),
