@@ -118,7 +118,7 @@ Every check works on these properties as on the columns of a table, including th
 
 ## Excel workbooks
 
-Excel workbooks (`format: xlsx`) need `pip install 'datacontract-cli[xlsx]'`. Each schema is one sheet: its `physicalName` is the sheet's name, matched case-sensitively, and a contract with a single schema may leave it out to read the first sheet. The first row of a sheet holds the column names, unless the schema sets an `xlsxRange`. Columns before the first and after the last header cell are not read, and a column with an empty header cell between them gets a generated name. Rows that are empty in every column are skipped.
+Excel workbooks (`format: xlsx`) need `pip install 'datacontract-cli[xlsx]'`. Each schema is one sheet: its `physicalName` is the sheet's name, matched case-sensitively, and a contract with a single schema may leave it out to read the first sheet. The first row of a sheet holds the column names, unless the schema sets an `xlsxRange`. Columns before the first and after the last header cell are not read, and a column with an empty header cell between them gets a generated name. Rows that are empty in every column are skipped, unless the schema sets `xlsxStopAtEmpty`.
 
 ```yaml
 servers:
@@ -142,6 +142,19 @@ schema:
     customProperties:
       - property: xlsxRange
         value: A2:K
+```
+
+A sheet with notes or empty template sections below its table sets the schema's `xlsxStopAtEmpty` custom property to `true`, so the table ends at its first empty row and the rows below it are not read. An empty row inside the table ends it just the same, and the rows below that row go unchecked.
+
+```yaml
+schema:
+  - name: results
+    physicalName: Dose Response Stats
+    customProperties:
+      - property: xlsxRange
+        value: A5:K
+      - property: xlsxStopAtEmpty
+        value: true
 ```
 
 The `path` names a single workbook, without a glob. When several schemas share it, each needs its `physicalName`. Formulas are read as the values Excel last stored for them, and the older `.xls` format is not supported.
