@@ -1,0 +1,50 @@
+name: Retry unstarted jobs
+
+# GitHub cancels a job after 15 minutes when no hosted runner picks it up, which
+# happens regularly on the macOS arm64 runners. Re-run a failed CI run when such
+# jobs are its only failures, so that a red CI still means a failing test.
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    name: Retry jobs that never got a runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: >-
+      github.repository == 'datacontract/datacontract-cli' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 4
+    steps:
+      - name: Re-run if every failed job never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+
+          failed=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+                     --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
+                                   | {name, started: (.conclusion != "cancelled" or (.steps | length) > 0)}' \
+                   | jq -s .)
+          if [ "$(jq length <<<"$failed")" -eq 0 ]; then
+            echo "Attempt $ATTEMPT of run $RUN_ID has no failed jobs."
+            exit 0
+          fi
+          if jq -e 'any(.started)' <<<"$failed" >/dev/null; then
+            echo "Attempt $ATTEMPT of run $RUN_ID has jobs that ran and failed; not retrying:"
+            jq -r '.[] | select(.started) | "  \(.name)"' <<<"$failed"
+            exit 0
+          fi
+
+          echo "Re-running jobs of run $RUN_ID that never got a runner:"
+          jq -r '.[] | "  \(.name)"' <<<"$failed"
+          gh run rerun "$RUN_ID" --failed
