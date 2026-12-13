@@ -1,8 +1,7 @@
-import re
-
 from open_data_contract_standard.model import OpenDataContractStandard
 
 from datacontract.export.exporter import Exporter
+from datacontract.model.odcs import foreign_keys
 
 
 class MermaidExporter(Exporter):
@@ -58,18 +57,8 @@ def _build_diagram(data_contract: OpenDataContractStandard, reduced: bool = Fals
 
     mmd_entity = "erDiagram\n"
     mmd_references = []
-    ids = collect_ids(data_contract)
 
-    # ODCS 3.2: relationships are declared on a property (implicit `from`) or on the schema (explicit `from`)
-    relationships = []  # (from_model, from_fields, to_model, to_fields)
-    for schema in data_contract.schema_:
-        schema_name = schema.name or schema.physicalName
-        for rel in schema.relationships or []:
-            relationships.append(_resolve(rel, schema_name, None, ids))
-        for prop in schema.properties or []:
-            for rel in prop.relationships or []:
-                relationships.append(_resolve(rel, schema_name, prop.name, ids))
-    relationships = [r for r in relationships if r]
+    relationships = foreign_keys(data_contract)
     fk_fields = {(model, field) for model, fields, _, _ in relationships for field in fields}
 
     for schema in data_contract.schema_:
@@ -119,47 +108,6 @@ def _build_diagram(data_contract: OpenDataContractStandard, reduced: bool = Fals
         mmd_entity += "\n" + "\n".join(mmd_references)
 
     return mmd_entity + "\n", entity_names
-
-
-def collect_ids(data_contract: OpenDataContractStandard) -> dict[str, str]:
-    """Map schema/property ids to names, to resolve fully qualified references (`schema/<id>/properties/<id>`)."""
-    ids = {}
-    for schema in data_contract.schema_ or []:
-        if schema.id:
-            ids[schema.id] = schema.name or schema.physicalName
-        for prop in schema.properties or []:
-            if prop.id:
-                ids[prop.id] = prop.name
-    return ids
-
-
-def parse_reference(ref: str, ids: dict[str, str]) -> tuple[str, str] | None:
-    """Split a shorthand (`table.column`) or fully qualified (`schema/<id>/properties/<id>`) reference."""
-    if re.match(r"^(#?/)?schema/", ref):
-        segments = ref.split("#")[-1].strip("/").split("/")
-        if len(segments) < 4:
-            return None
-        return ids.get(segments[1], segments[1]), ids.get(segments[-1], segments[-1])
-    model, _, field = ref.partition(".")
-    return (model, field) if field else None
-
-
-def _resolve(rel, schema_name: str, prop_name: str | None, ids: dict[str, str]):
-    """Normalize a relationship to (from_model, from_fields, to_model, to_fields); None if unusable."""
-    if (rel.type or "foreignKey") != "foreignKey":
-        return None
-    sources = rel.from_
-    targets = rel.to
-    if not (prop_name or sources) or not targets:
-        return None
-    sources = [sources] if isinstance(sources, str) else sources
-    targets = [targets] if isinstance(targets, str) else targets
-    # a relationship declared on a property starts at that property: use its names as they are, not a parsed reference
-    froms = [(schema_name, prop_name)] if prop_name else [parse_reference(ref, ids) for ref in sources]
-    tos = [parse_reference(ref, ids) for ref in targets]
-    if None in froms or None in tos:
-        return None
-    return froms[0][0], [f for _, f in froms], tos[0][0], [f for _, f in tos]
 
 
 # Characters that must never reach the rendered diagram. The HTML exporter

@@ -4,7 +4,7 @@ from open_data_contract_standard.model import OpenDataContractStandard, SchemaOb
 
 from datacontract.export.exporter import Exporter, _check_schema_name_for_export, _determine_sql_server_type
 from datacontract.export.sql_type_converter import convert_to_sql_type
-from datacontract.model.odcs import is_table_valued_function, table_function_arguments
+from datacontract.model.odcs import foreign_keys, is_key, is_table_valued_function, table_function_arguments
 
 logger = logging.getLogger(__name__)
 
@@ -108,8 +108,48 @@ def to_sql_ddl(
             server_type,
             **kwargs,
         )
+    if server_type in ("mysql", "postgres"):
+        result += _to_sql_foreign_keys(data_contract, "`" if server_type == "mysql" else "")
 
     return result.strip()
+
+
+def _to_sql_foreign_keys(data_contract: OpenDataContractStandard, quote: str) -> str:
+    """One unnamed ALTER TABLE per foreign key, after all tables, so a table can reference one defined later."""
+    tables = {
+        schema.name: schema
+        for schema in data_contract.schema_
+        if (schema.physicalType or "").lower() != "view" and not is_table_valued_function(schema)
+    }
+
+    def columns(model: str, fields: list[str]) -> str:
+        properties = {prop.name: prop for prop in tables[model].properties or []} if model in tables else {}
+        return ", ".join(
+            f"{quote}{getattr(properties.get(field), 'physicalName', None) or field}{quote}" for field in fields
+        )
+
+    result = ""
+    for from_model, from_fields, to_model, to_fields in foreign_keys(data_contract):
+        if from_model not in tables:
+            continue
+        reference = f"{from_model} ({', '.join(from_fields)}) to {to_model} ({', '.join(to_fields)})"
+        if to_model not in tables and any(schema.name == to_model for schema in data_contract.schema_):
+            logger.warning(f"The foreign key from {reference} is not exported: it references a view.")
+            continue
+        if len(from_fields) != len(to_fields):
+            logger.warning(f"The foreign key from {reference} is not exported: the number of columns differs.")
+            continue
+        if to_model in tables and not is_key(tables[to_model], to_fields):
+            logger.warning(
+                f"The foreign key from {reference} is not exported: it must reference the primary key "
+                "or a unique property."
+            )
+            continue
+        result += (
+            f"ALTER TABLE {quote}{from_model}{quote} ADD FOREIGN KEY ({columns(from_model, from_fields)}) "
+            f"REFERENCES {quote}{to_model}{quote} ({columns(to_model, to_fields)});\n"
+        )
+    return result
 
 
 def _to_sql_table(

@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `datacontract export sql` with the MySQL and Postgres dialects writes the foreign keys of `relationships` (#1811 @SreeramaYeshwanthGowd)
+
 ### Changed
 - `datacontract test --publish` includes skipped checks in the published test results (needs Entropy Data 2.1.0 or later)
 - `datacontract test` reports a check that did not run as an error (exit code 1) instead of a warning (#1877 @SreeramaYeshwanthGowd)
+- `datacontract export sqlalchemy` uses the server's types for `physicalType` with `--server`, writes `ForeignKey`s, and compiles strings without `maxLength` on MySQL (#1811 @SreeramaYeshwanthGowd)
+  - **breaking:** with `--server` on a MySQL or Postgres server, a column has the type of its `physicalType`, such as `LONGTEXT`, instead of the logical type
 
 ### Fixed
 - `datacontract test` reads CSV and Parquet columns whose names differ from the contract only in case, instead of passing every check on empty columns (#1875 @SreeramaYeshwanthGowd)
