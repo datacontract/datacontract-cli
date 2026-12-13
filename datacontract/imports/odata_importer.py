@@ -65,6 +65,7 @@ class ODataImporter(Importer):
         metadata_file = import_args.get("odata_metadata_file")
         service_file = import_args.get("odata_service_document_file")
         selected_names = import_args.get("odata_resource")
+        optional_resources = {r.casefold() for r in (import_args.get("merge_optional_tables") or ())}
         if metadata_url is not None and metadata_file is not None:
             raise _schema_error("--metadata-url and --metadata-file are mutually exclusive.")
         _validate_http_url(source, "service-root-url", root=True)
@@ -106,7 +107,13 @@ class ODataImporter(Importer):
         schemas = []
         seen = set()
         for name, kind, entity_url in selections:
-            schema = _odata_4_schema(document, name, kind, skip_inherited=not explicit_selection)
+            schema = _odata_4_schema(
+                document,
+                name,
+                kind,
+                skip_inherited=not explicit_selection,
+                allow_missing=name.casefold() in optional_resources,
+            )
             if schema is None:
                 continue
             if schema.name in seen:
@@ -535,7 +542,12 @@ def _read_json(content: bytes) -> dict:
 
 
 def _odata_4_schema(
-    document: dict, requested_name: str, kind: str | None = None, *, skip_inherited: bool = False
+    document: dict,
+    requested_name: str,
+    kind: str | None = None,
+    *,
+    skip_inherited: bool = False,
+    allow_missing: bool = False,
 ) -> SchemaObject | None:
     resources = document["resources"]
     matches = [resource for resource in resources if resource["name"] == requested_name]
@@ -544,6 +556,8 @@ def _odata_4_schema(
             resource for resource in resources if (resource["name"] or "").casefold() == requested_name.casefold()
         ]
     if len(matches) != 1:
+        if not matches and allow_missing:
+            return None
         raise _schema_error(
             f"Resource {requested_name!r} is {'ambiguous' if matches else 'not found'} in the metadata."
         )

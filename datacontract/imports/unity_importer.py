@@ -36,7 +36,11 @@ class UnityImporter(Importer):
             return import_unity_from_json(source)
         else:
             unity_table_full_name_list = import_args.get("unity_table_full_name")
-            return import_unity_from_api(unity_table_full_name_list, config)
+            return import_unity_from_api(
+                unity_table_full_name_list,
+                config,
+                optional_tables=import_args.get("merge_optional_tables"),
+            )
 
 
 def import_unity_from_json(source: str) -> OpenDataContractStandard:
@@ -60,7 +64,9 @@ def import_unity_from_json(source: str) -> OpenDataContractStandard:
 
 
 def import_unity_from_api(
-    unity_table_full_name_list: List[str] = None, config: "Config | None" = None
+    unity_table_full_name_list: List[str] = None,
+    config: "Config | None" = None,
+    optional_tables: set[str] | None = None,
 ) -> OpenDataContractStandard:
     """Import data contract specification from Unity Catalog API."""
     config = Config.resolve(config)
@@ -100,11 +106,14 @@ def import_unity_from_api(
 
     odcs = create_odcs()
     odcs.schema_ = []
+    optional_keys = {t.casefold() for t in (optional_tables or ())}
 
     for unity_table_full_name in unity_table_full_name_list:
         try:
             unity_schema: TableInfo = workspace_client.tables.get(unity_table_full_name)
         except Exception as e:
+            if unity_table_full_name.casefold() in optional_keys:
+                continue
             raise DataContractException(
                 type="schema",
                 name="Retrieve unity catalog schema",

@@ -2,6 +2,7 @@ import inspect
 import logging
 import typing
 from importlib import metadata
+from pathlib import Path
 
 from open_data_contract_standard.model import OpenDataContractStandard, Team
 
@@ -17,6 +18,8 @@ from datacontract.engines.data_contract_test import execute_data_contract_test
 from datacontract.export.exporter import ExportFormat
 from datacontract.export.exporter_factory import exporter_factory
 from datacontract.imports.importer_factory import importer_factory
+from datacontract.imports.merge import merge_data_contracts, prepare_merge_import
+from datacontract.imports.odcs_helper import create_odcs
 from datacontract.init.init_template import get_init_template
 from datacontract.integration.entropy_data import publish_test_results_to_entropy_data
 from datacontract.lint import resolve
@@ -404,27 +407,41 @@ class DataContract:
         format: str,
         source: typing.Optional[str] = None,
         config: "Config | dict[str, str] | None" = None,
+        merge: typing.Optional[str | Path | OpenDataContractStandard] = None,
         **kwargs,
     ) -> OpenDataContractStandard:
         """Import a data contract from a source in a given format.
 
         All imports now return OpenDataContractStandard (ODCS) format.
         Credentials and connection options can be passed via ``config``.
+        ``merge`` points to an existing contract (path, URL, or parsed ODCS model) to merge into.
         ``examples=False`` leaves out the ``examples`` of all properties.
         """
         id = kwargs.get("id")
         owner = kwargs.get("owner")
+        resolved_config = Config.resolve(config)
+
+        plan = (
+            prepare_merge_import(format, source, kwargs, merge, config=resolved_config) if merge is not None else None
+        )
+        effective_source = plan.source if plan is not None else source
+        effective_kwargs = plan.kwargs if plan is not None else kwargs
 
         importer = importer_factory.create(format)
         # Third-party importers registered before the config parameter existed may
         # still implement the two-argument signature; only pass config where declared.
+        call_kwargs = {"source": effective_source, "import_args": effective_kwargs}
         if "config" in inspect.signature(importer.import_source).parameters:
-            odcs_imported = importer.import_source(source=source, import_args=kwargs, config=Config.resolve(config))
-        else:
-            odcs_imported = importer.import_source(source=source, import_args=kwargs)
+            call_kwargs["config"] = resolved_config
 
-        cls._overwrite_id_in_odcs(odcs_imported, id)
-        cls._overwrite_owner_in_odcs(odcs_imported, owner)
+        try:
+            odcs_imported = importer.import_source(**call_kwargs)
+        except DataContractException as e:
+            if plan is not None and plan.table_selective and plan.existing_tables and e.name == "no tables found":
+                odcs_imported = create_odcs()
+                odcs_imported.schema_ = []
+            else:
+                raise
 
         if not kwargs.get("examples", True):
             remaining = [prop for schema in odcs_imported.schema_ or [] for prop in schema.properties or []]
@@ -436,6 +453,12 @@ class DataContract:
                     remaining.append(prop.items)
                 if prop.map:
                     remaining += [side for side in (prop.map.key, prop.map.value) if side]
+
+        if plan is not None:
+            odcs_imported = merge_data_contracts(plan, odcs_imported)
+
+        cls._overwrite_id_in_odcs(odcs_imported, id)
+        cls._overwrite_owner_in_odcs(odcs_imported, owner)
 
         return odcs_imported
 
