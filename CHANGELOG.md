@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract import databricks` writes `physicalType: view` for views, materialized views and metric views, instead of `table` (#1895 @keithSchumacher)
 - `datacontract test` gives each check its own result when several rules make the same kind of check (#1876 @SreeramaYeshwanthGowd)
   - **breaking:** this applies new keys to the checks of `exclusiveMinimum`, `exclusiveMaximum`, and of a schema-level `duplicateValues` rule
+- `datacontract import sql` takes the description and tags of each table from its own `CREATE TABLE` statement, instead of giving every table those of the first statement in the file (#1894 @keithSchumacher)
 
 ## [1.2.12] - 2026-12-03
 
