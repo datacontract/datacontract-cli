@@ -14,15 +14,17 @@ class GoExporter(Exporter):
 
 
 def to_go_types(contract: OpenDataContractStandard) -> str:
-    result = "package main\n\n"
+    types = ""
 
     if contract.schema_:
         for schema_obj in contract.schema_:
             go_types = generate_go_type(schema_obj, schema_obj.name)
             for go_type in go_types:
-                result += f"\n{go_type}\n"
+                types += f"\n{go_type}\n"
 
-    return result
+    # Go rejects a missing import as well as one that is not used
+    uses_time = re.search(r"^    \w+ \S*time\.Time ", types, re.MULTILINE)
+    return "package main\n\n" + ('import "time"\n\n' if uses_time else "") + types
 
 
 def _get_type(prop: SchemaProperty) -> Optional[str]:
@@ -54,7 +56,7 @@ def python_type_to_go_type(prop_type: Optional[str], physical_type: Optional[str
     match prop_type:
         case "string":
             return "string"
-        case "date":
+        case "date" | "timestamp":
             return "time.Time"
         case "integer":
             return "int64"
@@ -67,7 +69,9 @@ def python_type_to_go_type(prop_type: Optional[str], physical_type: Optional[str
 
 
 def to_camel_case(snake_str) -> str:
-    return "".join(word.capitalize() for word in re.split(r"_|(?<!^)(?=[A-Z])", snake_str))
+    """An exported Go identifier: characters that Go does not allow in names separate words."""
+    name = "".join(word.capitalize() for word in re.split(r"[\W_]+|(?<!^)(?=[A-Z])", snake_str))
+    return f"X{name}" if name[:1].isdigit() else name
 
 
 def get_subtype(prop: SchemaProperty, nested_types: dict, type_name: str, camel_case_name: str) -> str:
@@ -139,7 +143,7 @@ def generate_go_type(schema_obj: SchemaObject, model_name: str) -> List[str]:
                 go_type = get_subtype(prop, nested_types, type_name, camel_case_name)
 
             go_type = go_type if prop.required else f"*{go_type}"
-            description = prop.description or ""
+            description = " ".join((prop.description or "").split())
             comment = f"  // {description}" if description else ""
 
             lines.append(f'    {camel_case_name} {go_type} `json:"{json_tag}" avro:"{avro_tag}"`{comment}')
