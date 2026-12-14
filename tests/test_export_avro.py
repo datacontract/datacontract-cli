@@ -1,7 +1,8 @@
 import json
 
+import avro.schema
 from datacontract_specification.model import DataContractSpecification
-from open_data_contract_standard.model import SchemaObject, SchemaProperty
+from open_data_contract_standard.model import CustomProperty, EnumValue, MapDefinition, SchemaObject, SchemaProperty
 from typer.testing import CliRunner
 
 from datacontract.cli import app
@@ -127,3 +128,68 @@ def test_to_field_float():
     result = to_avro_schema_json(model.name, model)
 
     assert json.loads(result) == json.loads(expected_avro_schema)
+
+
+def _export_valid_avro(*properties: SchemaProperty) -> dict:
+    """Export the properties as record `orders`, check it with the Avro library and return the field types."""
+    result = to_avro_schema_json("orders", SchemaObject(name="orders", properties=list(properties)))
+    avro.schema.parse(result)
+    return {field["name"]: field["type"] for field in json.loads(result)["fields"]}
+
+
+def _object(name: str | None, *names: str) -> SchemaProperty:
+    properties = [SchemaProperty(name=n, logicalType="string", required=True) for n in names]
+    return SchemaProperty(name=name, logicalType="object", required=True, properties=properties)
+
+
+def _record(name: str, *names: str) -> dict:
+    return {"type": "record", "name": name, "fields": [{"name": n, "type": "string"} for n in names]}
+
+
+def test_to_avro_schema_array_items_without_name():
+    status = SchemaProperty(logicalType="string", physicalType="enum", enum=[EnumValue(value="NEW")])
+
+    types = _export_valid_avro(
+        SchemaProperty(name="lines", logicalType="array", required=True, items=_object(None, "sku")),
+        SchemaProperty(name="states", logicalType="array", required=True, items=status),
+    )
+
+    assert types["lines"] == {"type": "array", "items": _record("lines_item", "sku")}
+    assert types["states"] == {
+        "type": "array",
+        "items": {"type": "enum", "name": "states_item", "symbols": ["NEW"]},
+    }
+
+
+def test_to_avro_schema_same_name_in_two_objects():
+    customer, supplier = _object("customer"), _object("supplier")
+    customer.properties = [_object("address", "street")]
+    supplier.properties = [_object("address", "street", "city")]
+
+    types = _export_valid_avro(customer, supplier)
+
+    assert types["customer"]["fields"] == [{"name": "address", "type": _record("address", "street")}]
+    assert types["supplier"]["fields"] == [{"name": "address", "type": _record("supplier_address", "street", "city")}]
+
+
+def test_to_avro_schema_same_name_again_and_again():
+    nested = _object("orders", "id")
+    nested.properties.append(_object("orders", "code"))
+    nested.required = False
+    other_namespace = _object("orders", "id")
+    other_namespace.customProperties = [CustomProperty(property="namespace", value="com.example")]
+    latest = MapDefinition(key=SchemaProperty(logicalType="string"), value=_object("orders", "note"))
+
+    types = _export_valid_avro(
+        nested,
+        SchemaProperty(name="history", logicalType="array", required=True, items=_object("orders", "note")),
+        SchemaProperty(name="latest", logicalType="map", required=True, map=latest),
+        SchemaProperty(name="external", logicalType="array", required=True, items=other_namespace),
+    )
+
+    assert types["orders"][1]["name"] == "orders_orders"
+    assert types["orders"][1]["fields"][1]["type"]["name"] == "orders_orders_orders"
+    assert types["history"]["items"]["name"] == "orders_orders_2"
+    assert types["latest"]["values"]["name"] == "orders_orders_3"
+    # The name is still free in another namespace
+    assert types["external"]["items"]["name"] == "orders"

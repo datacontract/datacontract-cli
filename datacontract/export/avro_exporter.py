@@ -1,4 +1,5 @@
 import json
+from itertools import chain, count
 from typing import Any, List, Optional, Union
 
 from open_data_contract_standard.model import SchemaObject, SchemaProperty
@@ -21,7 +22,31 @@ def to_avro_schema(model_name: str, model: SchemaObject) -> dict:
     aliases = _get_config_value(model, "avroAliases")
     if aliases is not None:
         schema["aliases"] = [aliases] if isinstance(aliases, str) else aliases
+    _make_names_unique(schema, "", namespace, set())
     return schema
+
+
+def _make_names_unique(avro_type: Any, parent: str, namespace: Optional[str], taken: set) -> None:
+    """Avro allows one definition per name, while ODCS properties may share theirs, such as an address in two objects.
+
+    The first definition keeps its name. Each further one gets the name of the record around it as a prefix.
+    """
+    if isinstance(avro_type, list):
+        for branch in avro_type:
+            _make_names_unique(branch, parent, namespace, taken)
+    elif isinstance(avro_type, dict) and avro_type.get("type") in ("record", "enum"):
+        namespace = avro_type.get("namespace", namespace)
+        name = avro_type["name"]
+        prefixed = f"{parent}_{name}"
+        candidates = chain([name, prefixed], (f"{prefixed}_{number}" for number in count(2)))
+        name = next(candidate for candidate in candidates if (namespace, candidate) not in taken)
+        taken.add((namespace, name))
+        avro_type["name"] = name
+        for field in avro_type.get("fields", []):
+            _make_names_unique(field["type"], name, namespace, taken)
+    elif isinstance(avro_type, dict):
+        for element in ("items", "values"):
+            _make_names_unique(avro_type.get(element), parent, namespace, taken)
 
 
 def to_avro_schema_json(model_name: str, model: SchemaObject) -> str:
@@ -96,16 +121,10 @@ def to_avro_field(prop: SchemaProperty) -> dict:
     avro_field["type"] = avro_type if is_required_avro else ["null", avro_type]
 
     # Handle enum types - both required and optional
-    enum_values = get_enum_values(prop)
     avro_config_type = _get_config_value(prop, "avroType")
 
     if avro_type == "enum" or (isinstance(avro_field["type"], list) and "enum" in avro_field["type"]):
-        title = prop.businessName or prop.name
-        enum_def = {
-            "type": "enum",
-            "name": title,
-            "symbols": enum_values or [],
-        }
+        enum_def = _to_avro_enum(prop)
         if is_required_avro:
             avro_field["type"] = enum_def
         else:
@@ -123,6 +142,22 @@ def to_avro_field(prop: SchemaProperty) -> dict:
         avro_field["aliases"] = [aliases] if isinstance(aliases, str) else aliases
 
     return avro_field
+
+
+def _to_avro_enum(prop: SchemaProperty) -> dict:
+    return {
+        "type": "enum",
+        "name": prop.businessName or prop.name,
+        "symbols": get_enum_values(prop) or [],
+    }
+
+
+def _to_avro_element_type(prop: SchemaProperty, default_name: str) -> Union[str, dict]:
+    """The type of array items or map values, which need a name in Avro but often have none in ODCS."""
+    if not prop.name:
+        prop = prop.model_copy(update={"name": default_name})
+    avro_type = to_avro_type(prop)
+    return _to_avro_enum(prop) if avro_type == "enum" else avro_type
 
 
 def _to_avro_map_type(prop: SchemaProperty) -> Union[str, dict]:
@@ -144,8 +179,7 @@ def _to_avro_map_type(prop: SchemaProperty) -> Union[str, dict]:
         return {"type": "map", "values": values_type}
     value = get_map_value(prop)
     if value is not None:
-        value_prop = value if value.name else value.model_copy(update={"name": f"{prop.name}_value"})
-        return {"type": "map", "values": to_avro_type(value_prop)}
+        return {"type": "map", "values": _to_avro_element_type(value, f"{prop.name}_value")}
     return "bytes"
 
 
@@ -241,7 +275,7 @@ def to_avro_type(prop: SchemaProperty) -> Union[str, dict]:
         return "bytes"
     elif field_type.lower() in ["array"]:
         if prop.items:
-            return {"type": "array", "items": to_avro_type(prop.items)}
+            return {"type": "array", "items": _to_avro_element_type(prop.items, f"{prop.name}_item")}
         return {"type": "array", "items": "string"}
     elif field_type.lower() == "vector":
         return {"type": "array", "items": "double" if is_double(prop) else "float"}
