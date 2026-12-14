@@ -27,10 +27,11 @@ def is_ndjson(file_path: str) -> bool:
             if not line:
                 continue
             try:
-                json.loads(line)
-                return True
+                value = json.loads(line)
             except json.JSONDecodeError:
                 break
+            # An array on a single line is a whole JSON document, unless more lines follow
+            return not isinstance(value, list) or any(rest.strip() for rest in file)
     return False
 
 
