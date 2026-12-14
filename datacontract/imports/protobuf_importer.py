@@ -6,6 +6,7 @@ parsing each referenced file, then message/enum type references are linked acros
 all parsed files by their simple (last-segment) name.
 """
 
+import logging
 import os
 import re
 from typing import Dict, List
@@ -21,6 +22,8 @@ from datacontract.imports.odcs_helper import (
     create_schema_object,
 )
 from datacontract.model.exceptions import DataContractException
+
+logger = logging.getLogger(__name__)
 
 # Proto scalar type name -> protobuf field-type number (FieldDescriptorProto.Type).
 # Kept so the emitted `physicalType` matches the previous protoc-based importer.
@@ -78,7 +81,7 @@ def parse_imports_raw(proto_file: str) -> list:
             engine="datacontract-cli",
             original_exception=e,
         )
-    return re.findall(r'import\s+"(.+?)";', content)
+    return re.findall(r'import\s+(?:(?:public|weak)\s+)?"(.+?)";', content)
 
 
 def _parse_proto(proto_file: str) -> proto_ast.File:
@@ -130,7 +133,7 @@ def _register_types(elements, messages: Dict[str, proto_ast.Message], enums: Dic
 def _iter_fields(message: proto_ast.Message):
     """Yield the fields of a message, flattening any `oneof` groups."""
     for el in message.elements:
-        if isinstance(el, proto_ast.Field):
+        if isinstance(el, (proto_ast.Field, proto_ast.MapField)):
             yield el
         elif isinstance(el, proto_ast.OneOf):
             for inner in el.elements:
@@ -142,19 +145,57 @@ def _message_properties(
     message: proto_ast.Message,
     messages: Dict[str, proto_ast.Message],
     enums: Dict[str, dict],
+    parents: tuple = (),
 ) -> List[SchemaProperty]:
-    return [_convert_field(field, messages, enums) for field in _iter_fields(message)]
+    parents += (message.name,)
+    return [_convert_field(field, messages, enums, parents) for field in _iter_fields(message)]
 
 
-def _convert_field(field, messages: Dict[str, proto_ast.Message], enums: Dict[str, dict]) -> SchemaProperty:
-    """Convert a parsed protobuf field into an ODCS SchemaProperty."""
+def _convert_map_field(
+    field: proto_ast.MapField, messages: Dict[str, proto_ast.Message], enums: Dict[str, dict], parents: tuple
+) -> SchemaProperty:
+    def convert_side(name: str, type_name: str) -> SchemaProperty:
+        side = _convert_field(proto_ast.Field(name=name, number=0, type=type_name), messages, enums, parents)
+        # The key and the value have no field number and no optional keyword of their own
+        side.customProperties = [cp for cp in side.customProperties if cp.property != "protoFieldNumber"] or None
+        side.required = None
+        return side
+
+    return create_property(
+        name=field.name,
+        logical_type="map",
+        physical_type="map",
+        description=f"Map of {field.key_type} to {field.value_type.split('.')[-1]}",
+        custom_properties={"protoFieldNumber": field.number},
+        map_key=convert_side("key", field.key_type),
+        map_value=convert_side("value", field.value_type),
+    )
+
+
+def _convert_field(
+    field, messages: Dict[str, proto_ast.Message], enums: Dict[str, dict], parents: tuple
+) -> SchemaProperty:
+    """Convert a parsed protobuf field into an ODCS SchemaProperty.
+
+    ``parents`` names the messages around the field, from the outside in.
+    """
+    if isinstance(field, proto_ast.MapField):
+        return _convert_map_field(field, messages, enums, parents)
+
     simple_type = field.type.split(".")[-1]
     repeated = field.cardinality == proto_ast.FieldCardinality.REPEATED
     required = field.cardinality == proto_ast.FieldCardinality.REQUIRED
     field_number = {"protoFieldNumber": field.number}
 
     if simple_type in messages:
-        nested_properties = _message_properties(messages[simple_type], messages, enums)
+        if simple_type in parents:
+            logger.warning(
+                f"Message {simple_type} contains itself, so the repetition in field {field.name} "
+                "is an object without properties"
+            )
+            nested_properties = None
+        else:
+            nested_properties = _message_properties(messages[simple_type], messages, enums, parents)
         if repeated:
             items_prop = create_property(
                 name="items",
