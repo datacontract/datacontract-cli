@@ -1,5 +1,5 @@
 ---
-sidebar_position: 24
+sidebar_position: 25
 title: "Export: RDF"
 description: "Export a data contract to an RDF representation."
 ---

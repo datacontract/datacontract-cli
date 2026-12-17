@@ -68,6 +68,7 @@ class ExportFormat(str, Enum):
     sql_query = "sql-query"
     mermaid = "mermaid"
     html = "html"
+    confluence = "confluence"
     go = "go"
     bigquery = "bigquery"
     dbml = "dbml"

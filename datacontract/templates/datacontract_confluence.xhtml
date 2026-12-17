@@ -1,0 +1,119 @@
+{% macro status(title, colour) %}<ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">{{ colour }}</ac:parameter><ac:parameter ac:name="title">{{ title }}</ac:parameter></ac:structured-macro>{% endmacro %}
+{% macro yes(value) %}{% if value %}<ac:emoticon ac:name="tick" />{% endif %}{% endmacro %}
+<h1>{{ datacontract.name or datacontract.id }}{% if datacontract.status %} {{ status(datacontract.status, status_colour) }}{% endif %}</h1>
+{% if description and description.purpose %}
+<p>{{ description.purpose | nl2br }}</p>
+{% endif %}
+<h2>Info</h2>
+<table>
+<tbody>
+<tr><th>ID</th><td><code>{{ datacontract.id }}</code></td></tr>
+{% if datacontract.name %}
+<tr><th>Name</th><td>{{ datacontract.name }}</td></tr>
+{% endif %}
+{% if datacontract.version %}
+<tr><th>Version</th><td>{{ datacontract.version }}</td></tr>
+{% endif %}
+{% if datacontract.tenant %}
+<tr><th>Tenant</th><td>{{ datacontract.tenant }}</td></tr>
+{% endif %}
+{% if datacontract.domain %}
+<tr><th>Domain</th><td>{{ datacontract.domain }}</td></tr>
+{% endif %}
+{% if datacontract.dataProduct %}
+<tr><th>Data Product</th><td>{{ datacontract.dataProduct }}</td></tr>
+{% endif %}
+{% if team_name %}
+<tr><th>Team</th><td>{{ team_name }}</td></tr>
+{% endif %}
+{% if datacontract.tags %}
+<tr><th>Tags</th><td>{% for tag in datacontract.tags %}{{ status(tag, "Grey") }}{% if not loop.last %} {% endif %}{% endfor %}</td></tr>
+{% endif %}
+</tbody>
+</table>
+{% if description and (description.usage or description.limitations) %}
+<h2>Terms of Use</h2>
+{% if description.usage %}
+<h3>Usage</h3>
+<p>{{ description.usage | nl2br }}</p>
+{% endif %}
+{% if description.limitations %}
+<h3>Limitations</h3>
+<p>{{ description.limitations | nl2br }}</p>
+{% endif %}
+{% endif %}
+{% if servers %}
+<h2>Servers</h2>
+<table>
+<tbody>
+<tr><th>Server</th><th>Type</th><th>Environment</th><th>Attributes</th><th>Description</th></tr>
+{% for server, attributes in servers %}
+<tr><td>{{ server.server }}</td><td>{{ server.type }}</td><td>{{ server.environment or "" }}</td><td>{% for key, value in attributes.items() %}<strong>{{ key }}:</strong> {{ value }}{% if not loop.last %}<br />{% endif %}{% endfor %}</td><td>{{ server.description | nl2br }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+{% for schema, rows, quality in schemas %}
+<h2>{{ schema.name }}</h2>
+{% if schema.businessName or schema.physicalName or schema.physicalType %}
+<p>{% for label, value in [("Business name", schema.businessName), ("Physical name", schema.physicalName), ("Physical type", schema.physicalType)] if value %}<strong>{{ label }}:</strong> {{ value }}{% if not loop.last %}<br />{% endif %}{% endfor %}</p>
+{% endif %}
+{% if schema.description %}
+<p>{{ schema.description | nl2br }}</p>
+{% endif %}
+{% if rows %}
+<table>
+<tbody>
+<tr><th>Field</th><th>Business Name</th><th>Logical Type</th><th>Physical Type</th><th>Primary Key</th><th>Required</th><th>Unique</th><th>Classification</th><th>Description</th></tr>
+{% for name, level, prop in rows %}
+<tr><td>{% if level %}{% for _ in range(level - 1) %}&#x2003;{% endfor %}&#x21b3; {% endif %}<code>{{ name }}</code></td><td>{{ prop.businessName or "" }}</td><td>{{ prop.logicalType or "" }}</td><td>{{ prop.physicalType or "" }}</td><td>{{ yes(prop.primaryKey) }}</td><td>{{ yes(prop.required) }}</td><td>{{ yes(prop.unique) }}</td><td>{{ prop.classification or "" }}</td><td>{{ prop.description | nl2br }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+{% if quality %}
+<h3>Quality</h3>
+<table>
+<tbody>
+<tr><th>Element</th><th>Type</th><th>Description</th><th>Rule</th></tr>
+{% for element, rule in quality %}
+<tr><td><code>{{ element }}</code></td><td>{{ rule.type or "" }}{% if rule.dimension %} ({{ rule.dimension }}){% endif %}</td><td>{{ (rule.description or rule.name) | nl2br }}</td><td>{% if rule.metric %}<strong>metric:</strong> {{ rule.metric }}<br />{% endif %}{% if rule.rule %}<strong>rule:</strong> {{ rule.rule }}<br />{% endif %}{{ rule | quality_conditions | join(", ") }}{% if rule.query %}<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">sql</ac:parameter><ac:plain-text-body>{{ rule.query | cdata }}</ac:plain-text-body></ac:structured-macro>{% endif %}{% if rule.implementation %}<ac:structured-macro ac:name="code"><ac:plain-text-body>{{ rule.implementation | cdata }}</ac:plain-text-body></ac:structured-macro>{% endif %}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+{% endfor %}
+{% if datacontract.slaProperties %}
+<h2>Service Levels</h2>
+<table>
+<tbody>
+<tr><th>Property</th><th>Value</th><th>Unit</th><th>Element</th><th>Description</th></tr>
+{% for sla in datacontract.slaProperties %}
+<tr><td>{{ sla.property }}</td><td>{{ sla.value if sla.value is not none else "" }}{% if sla.valueExt is not none %} - {{ sla.valueExt }}{% endif %}</td><td>{{ sla.unit or "" }}</td><td>{{ sla.element or "" }}</td><td>{{ sla.description | nl2br }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+{% if team_members %}
+<h2>Team</h2>
+<table>
+<tbody>
+<tr><th>Username</th><th>Name</th><th>Role</th><th>Description</th></tr>
+{% for member in team_members %}
+<tr><td>{{ member.username or "" }}</td><td>{{ member.name or "" }}</td><td>{{ member.role or "" }}</td><td>{{ member.description | nl2br }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+{% if datacontract.support %}
+<h2>Support</h2>
+<table>
+<tbody>
+<tr><th>Channel</th><th>Tool</th><th>URL</th><th>Description</th></tr>
+{% for support in datacontract.support %}
+<tr><td>{{ support.channel }}</td><td>{{ support.tool or "" }}</td><td>{% if support.url %}<a href="{{ support.url }}">{{ support.url }}</a>{% endif %}</td><td>{{ support.description | nl2br }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+<p><em>Generated with <a href="https://cli.datacontract.com">Data Contract CLI</a>.</em></p>

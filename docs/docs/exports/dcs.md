@@ -1,5 +1,5 @@
 ---
-sidebar_position: 10
+sidebar_position: 11
 title: "Export: DCS"
 description: "Export a data contract to the DCS format."
 ---

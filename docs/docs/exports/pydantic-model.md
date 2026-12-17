@@ -1,5 +1,5 @@
 ---
-sidebar_position: 23
+sidebar_position: 24
 title: "Export: Pydantic Model"
 description: "Export a data contract to a Pydantic model."
 ---

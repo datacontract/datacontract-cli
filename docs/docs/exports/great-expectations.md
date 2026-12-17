@@ -1,5 +1,5 @@
 ---
-sidebar_position: 14
+sidebar_position: 15
 title: "Export: Great Expectations"
 description: "Export a data contract to a Great Expectations suite."
 ---

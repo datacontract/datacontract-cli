@@ -1,5 +1,5 @@
 ---
-sidebar_position: 27
+sidebar_position: 28
 title: "Export: SQL DDL"
 description: "Convert a data contract into a SQL data definition language (DDL) file."
 ---

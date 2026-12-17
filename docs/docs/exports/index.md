@@ -41,6 +41,10 @@ Download a file and run the commands below against it to reproduce the output.
     <img src="/img/icons/bigquery.svg" alt="" />
     <span><span className="doc-card-title">bigquery</span><span className="doc-card-desc">BigQuery table resource (JSON).</span></span>
   </a>
+  <a className="doc-card" href="/exports/confluence">
+    <img src="/img/icons/custom.svg" alt="" />
+    <span><span className="doc-card-title">confluence</span><span className="doc-card-desc">A Confluence page (Storage Format).</span></span>
+  </a>
   <a className="doc-card" href="/exports/custom">
     <img src="/img/icons/custom.svg" alt="" />
     <span><span className="doc-card-title">custom</span><span className="doc-card-desc">Any format, via a custom Jinja template.</span></span>

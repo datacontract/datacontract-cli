@@ -1,5 +1,5 @@
 ---
-sidebar_position: 4
+sidebar_position: 5
 title: "Export: Custom (Jinja)"
 description: "Export a data contract to any format using a custom Jinja template."
 ---
