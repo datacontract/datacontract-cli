@@ -19,6 +19,7 @@ BIGQUERY_ENV_VARS = [
     "DATACONTRACT_BIGQUERY_IMPERSONATION_ACCOUNT",
     "DATACONTRACT_BIGQUERY_LOCATION",
     "DATACONTRACT_BIGQUERY_KMS_KEY_NAME",
+    "DATACONTRACT_BIGQUERY_INTERVAL_PRECISION",
     "DATACONTRACT_BIGQUERY_PROJECT",
     "DATACONTRACT_BIGQUERY_DATASET",
 ]
@@ -198,3 +199,46 @@ def test_kms_key_comes_from_server_custom_property(env):
     con, _ = _connect_ibis(customProperties=_custom_properties(kmsKeyName=KMS_KEY))
 
     assert con.client.default_query_job_config.destination_encryption_configuration.kms_key_name == KMS_KEY
+
+
+def test_interval_precision_lets_ibis_read_a_bigquery_interval(env):
+    """BigQuery reports an INTERVAL without a unit, which ibis cannot map unless it has a default."""
+    from ibis.backends.sql.datatypes import BigQueryType
+
+    env.setattr(BigQueryType, "default_interval_precision", None)
+    env.setenv("DATACONTRACT_BIGQUERY_INTERVAL_PRECISION", "D")
+
+    _connect_ibis()
+
+    assert BigQueryType.from_string("INTERVAL").unit.value == "D"
+
+
+def test_interval_precision_unset_leaves_ibis_untouched(env):
+    from ibis.backends.sql.datatypes import BigQueryType
+
+    env.setattr(BigQueryType, "default_interval_precision", None)
+
+    _connect_ibis()
+
+    assert BigQueryType.default_interval_precision is None
+
+
+def test_invalid_interval_precision_is_rejected(env):
+    env.setenv("DATACONTRACT_BIGQUERY_INTERVAL_PRECISION", "my_invalid_config")
+
+    with pytest.raises(DataContractException) as e:
+        _connect()
+
+    assert e.value.name == "invalid_interval_precision"
+
+
+def test_unreadable_interval_error_names_the_interval_precision_option(env):
+    from ibis.backends.sql.datatypes import BigQueryType
+    from ibis.common.exceptions import IbisTypeError
+
+    env.setattr(BigQueryType, "default_interval_precision", None)
+
+    _connect_ibis()
+
+    with pytest.raises(IbisTypeError, match="DATACONTRACT_BIGQUERY_INTERVAL_PRECISION"):
+        BigQueryType.from_string("INTERVAL")

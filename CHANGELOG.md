@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `datacontract test` reads BigQuery `INTERVAL` columns when `DATACONTRACT_BIGQUERY_INTERVAL_PRECISION` is set
+
 ### Changed
 - `datacontract api` requires an API key
   - **breaking:** the server does not start unless `DATACONTRACT_CLI_API_KEY` is set, and every request needs the `x-api-key` header
