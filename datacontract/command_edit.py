@@ -280,9 +280,7 @@ def create_app(
     capability_token = capability_token or secrets.token_urlsafe(32)
     capability_token_bytes = capability_token.encode("utf-8")
     capability_cookie = f"datacontract_editor_{secrets.token_hex(8)}"
-    trusted_hosts = (
-        allowed_hosts if allowed_hosts is not None else ["localhost", "127.0.0.1", "::1", "testserver"]
-    )
+    trusted_hosts = allowed_hosts if allowed_hosts is not None else ["localhost", "127.0.0.1", "::1", "testserver"]
     if editor_assets_url is not None:
         editor_assets_url = editor_assets_url.rstrip("/")
     asset_cache: dict[str, tuple[bytes, str]] = {}
@@ -315,8 +313,7 @@ def create_app(
                 content={"detail": "Missing editor capability."},
             )
         if not any(
-            secrets.compare_digest(value.encode("utf-8"), capability_token_bytes)
-            for value in provided_capabilities
+            secrets.compare_digest(value.encode("utf-8"), capability_token_bytes) for value in provided_capabilities
         ):
             return JSONResponse(
                 status_code=status.HTTP_403_FORBIDDEN,

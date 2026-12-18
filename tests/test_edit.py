@@ -47,9 +47,10 @@ def _editor_client(contract_file: Path, **app_kwargs) -> TestClient:
 def test_edit_offers_to_initialize_a_missing_file(tmp_path):
     runner = CliRunner()
     file_path = tmp_path / "new.yaml"
-    with patch("datacontract.command_edit.secrets.token_urlsafe", return_value=EDITOR_TOKEN), patch(
-        "uvicorn.run"
-    ) as mock_run:
+    with (
+        patch("datacontract.command_edit.secrets.token_urlsafe", return_value=EDITOR_TOKEN),
+        patch("uvicorn.run") as mock_run,
+    ):
         result = runner.invoke(app, ["edit", str(file_path), "--no-open"], input="y\n")
     assert result.exit_code == 0
     # the file is initialized with the init template before the editor starts
