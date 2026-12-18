@@ -8,6 +8,9 @@ from open_data_contract_standard.model import Description, OpenDataContractStand
 import datacontract.export.pydantic_exporter as conv
 
 
+INJECTED_IDENTIFIER = 'x:\n    pass\n__import__("os").system("id")\nclass y'
+
+
 # These tests would be easier if AST nodes were comparable.
 # Current string comparisons are very brittle.
 def test_simple_model_export():
@@ -359,3 +362,25 @@ def test_generated_model_enforces_the_constraints():
         orders(total=1, label="a,,b")
     with pytest.raises(pydantic.ValidationError):
         orders(total=-1)
+
+
+@pytest.mark.parametrize(
+    ("schema_name", "field_name"),
+    [
+        (INJECTED_IDENTIFIER, "safe_field"),
+        ("SafeModel", INJECTED_IDENTIFIER),
+        ("SafeModel", "class"),
+        ("SafeModel", "field()"),
+    ],
+)
+def test_unsafe_python_identifiers_are_rejected(schema_name, field_name):
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        schema=[
+            SchemaObject(name=schema_name, properties=[SchemaProperty(name=field_name, logicalType="string")])
+        ],
+    )
+
+    with pytest.raises(ValueError, match="valid Python identifier"):
+        conv.to_pydantic_model_str(contract)

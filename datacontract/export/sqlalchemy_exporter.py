@@ -5,6 +5,7 @@ from typing import List, Optional
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty, Server
 
 from datacontract.export.exporter import Exporter, _determine_sql_server_type
+from datacontract.export.python_identifier import require_python_identifier
 
 
 class SQLAlchemyExporter(Exporter):
@@ -181,14 +182,16 @@ def field_definitions(properties: List[SchemaProperty]) -> tuple[list[ast.Expr],
     annotations: list[ast.Expr] = []
     classes: list[typing.Any] = []
     for prop in properties:
-        (ann, new_class) = column_assignment(prop.name, prop)
-        annotations.append(ast.Assign(targets=[ast.Name(id=prop.name, ctx=ast.Store())], value=ann, lineno=0))
+        field_name = require_python_identifier(prop.name)
+        (ann, new_class) = column_assignment(field_name, prop)
+        annotations.append(ast.Assign(targets=[ast.Name(id=field_name, ctx=ast.Store())], value=ann, lineno=0))
     return (annotations, classes)
 
 
 def generate_model_class(
     name: str, schema_obj: SchemaObject, server: Optional[Server] = None, sql_server_type: str = ""
 ) -> ast.ClassDef:
+    class_name = require_python_identifier(name, capitalize=True)
     (field_assignments, nested_classes) = field_definitions(schema_obj.properties or [])
     documentation = [ast.Expr(ast.Constant(schema_obj.description))] if schema_obj.description else []
 
@@ -198,7 +201,7 @@ def generate_model_class(
         table_name = ast.Constant(name.lower())
 
     result = ast.ClassDef(
-        name=name.capitalize(),
+        name=class_name,
         bases=[ast.Name(id=DECLARATIVE_BASE, ctx=ast.Load())],
         body=[
             *documentation,

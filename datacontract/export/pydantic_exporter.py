@@ -5,6 +5,7 @@ from typing import Optional
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty
 
 from datacontract.export.exporter import Exporter
+from datacontract.export.python_identifier import require_python_identifier
 from datacontract.model.enum_values import get_enum_values
 from datacontract.model.map_type import get_map_key, get_map_value
 
@@ -158,8 +159,9 @@ def constant_field_annotation(
                 return (list_of(annotated_type), new_class)
             return (list_of(ast.Name("typing.Any", ctx=ast.Load())), None)
         case "object":
-            classdef = generate_field_class(field_name.capitalize(), prop)
-            return (ast.Name(field_name.capitalize(), ctx=ast.Load()), classdef)
+            class_name = require_python_identifier(field_name, capitalize=True)
+            classdef = generate_field_class(class_name, prop)
+            return (ast.Name(class_name, ctx=ast.Load()), classdef)
         case "vector":
             return (list_of(ast.Name("float", ctx=ast.Load())), None)
         case "map":
@@ -203,8 +205,9 @@ def constant_field_annotation(
                 elif physical_type == "null":
                     return (ast.Constant("None"), None)
                 elif physical_type in ["record", "struct"]:
-                    classdef = generate_field_class(field_name.capitalize(), prop)
-                    return (ast.Name(field_name.capitalize(), ctx=ast.Load()), classdef)
+                    class_name = require_python_identifier(field_name, capitalize=True)
+                    classdef = generate_field_class(class_name, prop)
+                    return (ast.Name(class_name, ctx=ast.Load()), classdef)
             # Default to string
             return (ast.Name("str", ctx=ast.Load()), None)
 
@@ -229,10 +232,11 @@ def field_definitions(properties: list[SchemaProperty]) -> tuple[list[ast.Expr],
     annotations = []
     classes = []
     for prop in properties:
-        (ann, new_class) = type_annotation(prop.name, prop)
+        field_name = require_python_identifier(prop.name)
+        (ann, new_class) = type_annotation(field_name, prop)
         annotations.append(
             ast.AnnAssign(
-                target=ast.Name(id=prop.name, ctx=ast.Store()), annotation=ann, value=field_value(prop), simple=1
+                target=ast.Name(id=field_name, ctx=ast.Store()), annotation=ann, value=field_value(prop), simple=1
             )
         )
         if prop.description and is_simple_field(prop):
@@ -248,6 +252,7 @@ def class_body(statements: list[typing.Any]) -> list[typing.Any]:
 
 
 def generate_field_class(field_name: str, prop: SchemaProperty) -> ast.ClassDef:
+    field_name = require_python_identifier(field_name)
     prop_type = _get_type(prop) or ""
     physical_type = (prop.physicalType or "").lower()
     assert prop_type == "object" or physical_type in {"record", "struct"}
@@ -263,10 +268,11 @@ def generate_field_class(field_name: str, prop: SchemaProperty) -> ast.ClassDef:
 
 
 def generate_model_class(name: str, schema_obj: SchemaObject) -> ast.ClassDef:
+    class_name = require_python_identifier(name, capitalize=True)
     (field_assignments, nested_classes) = field_definitions(schema_obj.properties or [])
     documentation = [ast.Expr(ast.Constant(schema_obj.description))] if schema_obj.description else []
     result = ast.ClassDef(
-        name=name.capitalize(),
+        name=class_name,
         bases=[ast.Attribute(value=ast.Name(id="pydantic", ctx=ast.Load()), attr="BaseModel", ctx=ast.Load())],
         body=class_body([*documentation, *nested_classes, *field_assignments]),
         keywords=[],
