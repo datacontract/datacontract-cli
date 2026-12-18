@@ -6,7 +6,7 @@ import requests
 import responses
 from fastapi.testclient import TestClient
 
-from datacontract.api import ALLOW_LOCAL_FILES_ENV, ALLOW_PRIVATE_NETWORK_ENV, app
+from datacontract.api import ALLOW_LOCAL_FILES_ENV, ALLOW_PRIVATE_NETWORK_ENV, API_KEY_ENV, app
 from datacontract.lint.resolve import clear_definition_cache
 from datacontract.model.exceptions import DataContractException
 from tests.dcs_deprecation import DCS_DEPRECATION
@@ -20,7 +20,15 @@ def _isolated_cache():
     clear_definition_cache()
 
 
-client = TestClient(app)
+API_KEY = "test-api-key"
+
+
+@pytest.fixture(autouse=True)
+def _api_key(monkeypatch):
+    monkeypatch.setenv(API_KEY_ENV, API_KEY)
+
+
+client = TestClient(app, headers={"x-api-key": API_KEY})
 
 
 def test_lint():
@@ -742,39 +750,45 @@ def test_config_headers_work_despite_unrelated_malformed_env_var(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# DATACONTRACT_CLI_API_KEY protects the API, so it has to protect every
-# endpoint of it — not only the two that happened to ask for the key.
+# No endpoint can be used without the API key. The paths come from the OpenAPI
+# document, so an endpoint added later is covered as well.
 # ---------------------------------------------------------------------------
-def _post(url: str, api_key: str | None = None):
-    headers = {"Content-Type": "application/yaml"}
-    if api_key is not None:
-        headers["x-api-key"] = api_key
-    with open("fixtures/lint/valid_datacontract.yaml") as f:
-        return client.post(url=url, content=f.read(), headers=headers)
+ENDPOINTS = list(app.openapi()["paths"])
+
+anonymous_client = TestClient(app)
 
 
-def test_every_endpoint_rejects_a_missing_api_key(monkeypatch):
-    monkeypatch.setenv("DATACONTRACT_CLI_API_KEY", "secret")
-
-    assert _post("/lint").status_code == 401
-    assert _post("/export?format=odcs").status_code == 401
-    assert _post("/test").status_code == 401
-    assert client.post(url="/changelog", json={"v1": "a: b", "v2": "a: b"}).status_code == 401
+@pytest.mark.parametrize("path", ENDPOINTS)
+def test_every_endpoint_rejects_a_missing_api_key(path):
+    assert anonymous_client.post(path).status_code == 401
+    assert anonymous_client.post(path, headers={"x-api-key": ""}).status_code == 401
 
 
-def test_every_endpoint_rejects_a_wrong_api_key(monkeypatch):
-    monkeypatch.setenv("DATACONTRACT_CLI_API_KEY", "secret")
-
-    assert _post("/lint", api_key="not-the-secret").status_code == 403
-    assert _post("/export?format=odcs", api_key="not-the-secret").status_code == 403
-    assert _post("/lint", api_key=b"secr\xc3\xa9t").status_code == 403
+@pytest.mark.parametrize("path", ENDPOINTS)
+def test_every_endpoint_rejects_a_wrong_api_key(path):
+    assert anonymous_client.post(path, headers={"x-api-key": "not-the-secret"}).status_code == 403
+    assert anonymous_client.post(path, headers={"x-api-key": b"secr\xc3\xa9t"}).status_code == 403
 
 
-def test_every_endpoint_accepts_the_correct_api_key(monkeypatch):
-    monkeypatch.setenv("DATACONTRACT_CLI_API_KEY", "secret")
+@pytest.mark.parametrize("path", ENDPOINTS)
+@pytest.mark.parametrize("configured", [None, ""])
+def test_every_endpoint_is_closed_when_the_server_has_no_api_key(monkeypatch, path, configured):
+    """Started with `uvicorn datacontract.api:app`, which skips the check of `datacontract api`."""
+    if configured is None:
+        monkeypatch.delenv(API_KEY_ENV)
+    else:
+        monkeypatch.setenv(API_KEY_ENV, configured)
 
-    assert _post("/lint", api_key="secret").status_code == 200
-    assert _post("/export?format=odcs", api_key="secret").status_code == 200
+    for headers in ({}, {"x-api-key": ""}, {"x-api-key": "any"}):
+        response = anonymous_client.post(path, headers=headers)
+        assert response.status_code == 503
+        assert API_KEY_ENV in response.json()["detail"]
+
+
+def test_the_swagger_ui_is_served_without_an_api_key():
+    """It is where a browser user enters the key."""
+    assert anonymous_client.get("/").status_code == 200
+    assert anonymous_client.get("/openapi.json").status_code == 200
 
 
 def test_export_reports_an_unparseable_contract_as_a_client_error():

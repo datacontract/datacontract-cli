@@ -19,7 +19,7 @@ from open_data_contract_standard.model import (
     Server,
 )
 
-from datacontract.api import ALLOW_LOCAL_FILES_ENV, app
+from datacontract.api import ALLOW_LOCAL_FILES_ENV, API_KEY_ENV, app
 from datacontract.data_contract import DataContract
 from datacontract.engines.checks.create_checks import prepare_query
 from datacontract.engines.checks.sql_guard import dialect_for_server_type, refusal_reason
@@ -33,7 +33,14 @@ from datacontract.engines.ibis.connections.duckdb_connection import (
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import ResultEnum, Run
 
-client = TestClient(app)
+API_KEY = "test-api-key"
+
+client = TestClient(app, headers={"x-api-key": API_KEY})
+
+
+@pytest.fixture(autouse=True)
+def _api_key(monkeypatch):
+    monkeypatch.setenv(API_KEY_ENV, API_KEY)
 
 
 def _contract(path: str, query: str = None, must_be: int = 0) -> str:

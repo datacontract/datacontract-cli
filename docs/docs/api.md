@@ -18,11 +18,14 @@ The API requires the `api` extra:
 pip install 'datacontract-cli[api]'
 ```
 
-Start the server:
+Set an API key and start the server:
 
 ```bash
+export DATACONTRACT_CLI_API_KEY=<your-secret-key-such-as-a-random-uuid>
 datacontract api
 ```
+
+The server does not start without an API key, see [Secure the API](#secure-the-api).
 
 | Option | Default | Description |
 |---|---|---|
@@ -39,7 +42,7 @@ datacontract api --port 1234 --root_path /datacontract
 ## OpenAPI / Swagger UI
 
 Once running, open the interactive OpenAPI documentation (Swagger UI) at
-[http://localhost:4242](http://localhost:4242). You can execute the commands directly from the UI.
+[http://localhost:4242](http://localhost:4242). You can execute the commands directly from the UI, after entering the API key under **Authorize**.
 
 The OpenAPI 3.1 document itself is served at `http://localhost:4242/openapi.json` and can be fed to
 a client generator:
@@ -54,6 +57,7 @@ POST a data contract as the request body to `/test` and receive the test results
 
 ```bash
 curl -X POST "http://localhost:4242/test?server=production" \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   --data-binary @datacontract.yaml
 ```
 
@@ -63,6 +67,7 @@ You can also send the YAML inline with `-H 'Content-Type: application/yaml'`.
 
 ```bash
 curl -X POST "http://localhost:4242/export?format=sql" \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   --data-binary @datacontract.yaml
 ```
 
@@ -74,6 +79,7 @@ Both comparison endpoints take the same JSON body: `v1` (before) and `v2` (after
 
 ```bash
 curl -X POST "http://localhost:4242/changelog" \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "v1": "'"$(cat v1.odcs.yaml)"'",
@@ -85,6 +91,7 @@ curl -X POST "http://localhost:4242/changelog" \
 
 ```bash
 curl -X POST "http://localhost:4242/breaking" \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "v1": "'"$(cat v1.odcs.yaml)"'",
@@ -129,19 +136,19 @@ Alternatively, `POST /test` accepts credentials per request via `datacontract-*`
 
 ## Secure the API
 
-Set `DATACONTRACT_CLI_API_KEY` to a secret value (such as a random UUID) to require authentication. Every endpoint then requires the header `x-api-key` with the correct key, and answers `401` when it is missing and `403` when it is wrong.
+The API cannot be used without an API key. Set `DATACONTRACT_CLI_API_KEY` to a secret value (such as a random UUID) before starting the server:
 
 ```bash
 export DATACONTRACT_CLI_API_KEY=<your-secret-key-such-as-a-random-uuid>
 ```
 
-:::warning
-Securing the API is highly recommended. Data contract tests may otherwise be subject to SQL injection or leak sensitive information.
-:::
+Every endpoint requires the header `x-api-key` with this key, and answers `401` when it is missing and `403` when it is wrong. Only the Swagger UI and the OpenAPI document are served without a key.
+
+Without the variable, `datacontract api` exits with an error. If you start the app with another server, such as `uvicorn datacontract.api:app`, every endpoint answers `503` until the variable is set.
 
 ## Posted contracts are untrusted
 
-A data contract carries SQL and names the hosts to connect to, so a contract that arrives over HTTP is treated as untrusted input, whether or not the API key is set:
+A data contract carries SQL and names the hosts to connect to, so a contract that arrives over HTTP is treated as untrusted input, even when the caller has the API key:
 
 - a `quality.type: sql` rule must be a **read-only query** — DDL, DML, `COPY`, `ATTACH` and the like are reported as a failed check instead of being executed; a row filter sent with the request must be read-only as well;
 - a credential held in the server's environment is **never sent to a host the contract names** (see [Configuration](./configuration.md)), nor to one a request header names, such as `datacontract-snowflake-host` or `datacontract-kafka-schema-registry-url`. For `hana`, `kafka` and `api` servers nothing pins the host, so send their credentials as request headers;

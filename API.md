@@ -12,9 +12,10 @@ Please note, that this demo endpoint cannot test to your secured data sources.
 
 ## Starting the API
 
-Start the API
+Set an API key and start the API. The server does not start without one.
 
 ```
+export DATACONTRACT_CLI_API_KEY=<your-secret-key-such-as-a-random-uuid>
 datacontract api
 ```
 
@@ -38,6 +39,7 @@ test results.
 curl -X 'POST' \
   'http://localhost:4242/test?server=production' \
   -H 'accept: application/json' \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   -H 'Content-Type: application/yaml' \
   -d 'dataContractSpecification: 1.2.1
 id: urn:datacontract:checkout:orders-latest
@@ -91,6 +93,7 @@ Or if you have the file locally available:
 
 ```
 curl -X POST "http://localhost:4242/test?server=production" \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   --data-binary @datacontract.yaml
 ```
 
@@ -100,6 +103,7 @@ Example to generate SQL code from a data contract:
 
 ```
 curl -X POST "http://localhost:4242/export?format=sql" \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   --data-binary @datacontract.yaml
 ```
 
@@ -109,6 +113,7 @@ Compare two ODCS data contracts and receive a changelog. POST a JSON body with `
 
 ```bash
 curl -X POST "http://localhost:4242/changelog" \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "v1": "'"$(cat v1.odcs.yaml)"'",
@@ -118,7 +123,8 @@ curl -X POST "http://localhost:4242/changelog" \
 
 ## Try it out
 
-You can also use the Swagger UI to execute the commands directly.
+You can also use the Swagger UI to execute the commands directly, after entering the API key under
+**Authorize**.
 
 ## Configure Server Credentials
 
@@ -136,14 +142,10 @@ export DATACONTRACT_SNOWFLAKE_ROLE=
 
 ## Secure the API
 
-To protect the API, you can set the environment variable `DATACONTRACT_CLI_API_KEY` to a secret API
-key.
+The API cannot be used without an API key. Set the environment variable `DATACONTRACT_CLI_API_KEY` to
+a secret API key before starting the server.
 
-To authenticate, requests must include the header `x-api-key` with the    
-correct API key.
-
-This is highly recommended, as data contract tests may be subject to SQL injections or leak
-sensitive information.
+To authenticate, requests must include the header `x-api-key` with the correct API key.
 
 ```
 export DATACONTRACT_CLI_API_KEY=<your-secret-key-such-as-a-random-uuid>

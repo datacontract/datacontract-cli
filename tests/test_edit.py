@@ -250,6 +250,14 @@ def test_test_endpoint_is_available(client):
     assert response.json()["result"] == "failed"
 
 
+def test_test_endpoint_requires_the_api_key_when_one_is_set(contract_file, monkeypatch):
+    monkeypatch.setenv("DATACONTRACT_CLI_API_KEY", "secret")
+    client = TestClient(create_app(contract_file))
+
+    assert client.post("/test", content="invalid: [yaml").status_code == 401
+    assert client.post("/test", content="invalid: [yaml", headers={"x-api-key": "secret"}).status_code == 200
+
+
 def test_editor_assets_are_proxied_and_cached(contract_file):
     upstream_response = MagicMock()
     upstream_response.status_code = 200
