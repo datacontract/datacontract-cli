@@ -2,7 +2,6 @@ import re
 
 from sqlglot import Dialect, exp
 
-
 _SQLGLOT_DIALECTS = {
     "mssql": "tsql",
     "postgresql": "postgres",

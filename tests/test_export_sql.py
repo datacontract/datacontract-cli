@@ -8,8 +8,8 @@ from typer.testing import CliRunner
 
 from datacontract.cli import app
 from datacontract.data_contract import DataContract
-from datacontract.export.sql_identifier import sqlglot_dialect
 from datacontract.export.sql_exporter import _to_sql_table, _to_sql_table_valued_function, _to_sql_view
+from datacontract.export.sql_identifier import sqlglot_dialect
 
 # logging.basicConfig(level=logging.DEBUG, force=True)
 
