@@ -13,6 +13,8 @@ from jsonschema import validators
 from jsonschema.exceptions import best_match
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaProperty, Team
 from pydantic import BaseModel, ConfigDict
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
 from datacontract.config import Config
 from datacontract.config.variables import contains_variables
@@ -1015,9 +1017,21 @@ def _validate_json_schema(
     validator_cls = validators.validator_for(schema)
     if custom_schema:
         validator_cls.check_schema(schema)  # the bundled schemas are checked by the tests
-    validator = validator_cls(schema=schema)
-    # jsonschema can report the same error once per schema branch; keep one.
-    errors = {(error.json_path, error.message): error for error in validator.iter_errors(yaml_str)}.values()
+    # jsonschema adds the root schema to this empty registry, preserving same-document references. The registry's
+    # default retriever refuses every other URI instead of handing nested references to urllib.
+    validator = validator_cls(schema=schema, registry=Registry())
+    try:
+        # jsonschema can report the same error once per schema branch; keep one.
+        errors = {(error.json_path, error.message): error for error in validator.iter_errors(yaml_str)}.values()
+    except Unresolvable as e:
+        raise DataContractException(
+            type="lint",
+            name="Resolve JSON Schema reference",
+            reason="JSON Schema references must resolve within the schema document.",
+            engine="datacontract-cli",
+            result=ResultEnum.error,
+            original_exception=e,
+        ) from e
     errors = sorted(errors, key=lambda error: list(error.path))
     # A ${VAR} in an enum field is checked once it resolves; so is the object whose schema branch it selects.
     deferred = [error for error in errors if error.validator == "enum" and contains_variables(error.instance)]
