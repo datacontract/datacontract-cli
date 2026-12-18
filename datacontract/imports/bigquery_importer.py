@@ -26,6 +26,8 @@ class BigQueryImporter(Importer):
                 import_args.get("bigquery_dataset"),
                 import_args.get("bigquery_table_valued_function"),
                 import_args.get("bigquery_include_table_valued_functions", False),
+                optional_tables=import_args.get("merge_optional_tables"),
+                optional_tvfs=import_args.get("merge_optional_tvfs"),
             )
 
 
@@ -50,8 +52,11 @@ def import_bigquery_from_api(
     bigquery_dataset: str,
     bigquery_table_valued_functions: List[str] = None,
     include_table_valued_functions: bool = False,
+    optional_tables: set[str] | None = None,
+    optional_tvfs: set[str] | None = None,
 ) -> OpenDataContractStandard:
     try:
+        from google.api_core.exceptions import NotFound
         from google.cloud import bigquery
     except ImportError as e:
         raise DataContractException(
@@ -64,6 +69,8 @@ def import_bigquery_from_api(
         )
 
     client = bigquery.Client(project=bigquery_project)
+    optional_table_keys = {t.casefold() for t in (optional_tables or ())}
+    optional_tvf_keys = {t.casefold() for t in (optional_tvfs or ())}
 
     if bigquery_tables is None and bigquery_table_valued_functions is None:
         bigquery_tables = fetch_table_names(client, bigquery_dataset)
@@ -75,7 +82,17 @@ def import_bigquery_from_api(
     for table in bigquery_tables or []:
         try:
             api_table = client.get_table("{}.{}.{}".format(bigquery_project, bigquery_dataset, table))
-
+        except NotFound as e:
+            if table.casefold() in optional_table_keys:
+                continue
+            raise DataContractException(
+                type="request",
+                result="failed",
+                name="Query bigtable Schema from API",
+                reason=f"Table {table} not found on bigtable schema Project {bigquery_project}, dataset {bigquery_dataset}.",
+                original_exception=e,
+                engine="datacontract-cli",
+            )
         except ValueError as e:
             raise DataContractException(
                 type="schema",
@@ -87,6 +104,8 @@ def import_bigquery_from_api(
             )
 
         if api_table is None:
+            if table.casefold() in optional_table_keys:
+                continue
             raise DataContractException(
                 type="request",
                 result="failed",
@@ -105,7 +124,12 @@ def import_bigquery_from_api(
         ]
 
     for function in functions:
-        routine = client.get_routine("{}.{}.{}".format(bigquery_project, bigquery_dataset, function)).to_api_repr()
+        try:
+            routine = client.get_routine("{}.{}.{}".format(bigquery_project, bigquery_dataset, function)).to_api_repr()
+        except NotFound:
+            if function.casefold() in optional_tvf_keys:
+                continue
+            raise
         odcs.schema_.append(convert_bigquery_routine_to_schema(routine, client))
 
     return odcs

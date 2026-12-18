@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `datacontract import --merge`: merge imported schemas into an existing data contract, refreshing existing tables from the source while preserving metadata
+
 ### Changed
 - `datacontract api` requires an API key
   - **breaking:** the server does not start unless `DATACONTRACT_CLI_API_KEY` is set, and every request needs the `x-api-key` header

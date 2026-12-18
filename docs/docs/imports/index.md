@@ -21,6 +21,23 @@ The [Snowflake](./snowflake.md), [BigQuery](./bigquery.md), [Amazon Redshift](./
 
 Run `datacontract import <format> --help` to see the format-specific options (e.g. `datacontract import sql --help`). If a format you need is missing, [open an issue on GitHub](https://github.com/datacontract/datacontract-cli/issues).
 
+## Merging into an existing contract (`--merge`)
+
+Pass `--merge <path-or-url>` to any `datacontract import` command to refresh an existing data contract or add new tables without losing your contract metadata, descriptions, tags, or quality rules:
+
+```bash
+# Refresh existing tables from Postgres and add a new table `payments`
+# Connection options (host, port, database, schema) are read from `servers` unless overridden
+datacontract import postgres \
+  --merge datacontract.yaml \
+  --table payments \
+  --output datacontract.yaml
+```
+
+- **Metadata preserved:** contract-level metadata (`id`, `name`, `version`, `team`, `servers`, `slaProperties`, etc.) and table/column annotations (`description`, `businessName`, `quality`, `tags`, `classification`, `examples`, `customProperties`) are kept from the existing contract.
+- **Structure refreshed:** columns, data types, `required`, and `primaryKey` are updated from the source; new tables passed via `--table` are added, and tables removed from a database source are dropped with a warning.
+- **File imports:** for file-based formats without table selection (such as `sql`, `avro`, `jsonschema`, `csv`), imported schemas are merged into the existing contract while keeping unrelated tables intact.
+
 ## Example sources
 
 Each import page shows a runnable example: a small source file under [`examples/imports/`](https://github.com/datacontract/datacontract-cli/tree/main/examples/imports) and the data contract the CLI generates from it. Download a source and run the command on the page to reproduce the output.

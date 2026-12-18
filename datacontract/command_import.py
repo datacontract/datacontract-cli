@@ -45,6 +45,14 @@ data_examples_option = Annotated[
     bool,
     typer.Option("--examples/--no-examples", help="Include example values from the file in the data contract."),
 ]
+merge_option = Annotated[
+    Optional[str],
+    typer.Option(
+        help="Path or URL to an existing data contract to merge with. "
+        "Existing tables are re-imported with up-to-date structure from the source while preserving metadata, "
+        "and any additional tables specified via --table are added.",
+    ),
+]
 
 
 def _write_result(result, output: Optional[Path]):
@@ -71,6 +79,7 @@ def import_sql(
         Optional[SqlDialect],
         typer.Option(help="The SQL dialect."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -83,6 +92,7 @@ def import_sql(
         config=cli_config(),
         format="sql",
         source=source,
+        merge=merge,
         schema=schema,
         dialect=dialect.value if dialect is not None else None,
         owner=owner,
@@ -97,6 +107,7 @@ def import_sql(
 )
 def import_avro(
     source: Annotated[Optional[str], typer.Option(help="Path to the Avro schema file.")] = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -106,7 +117,7 @@ def import_avro(
     """Import a data contract from an Avro schema file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="avro", source=source, schema=schema, owner=owner, id=id
+        config=cli_config(), format="avro", source=source, merge=merge, schema=schema, owner=owner, id=id
     )
     _write_result(result, output)
 
@@ -123,6 +134,7 @@ def import_dbt(
             help="List of models names to import from the dbt manifest file (repeat for multiple models names, leave empty for all models in the dataset)."
         ),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -132,7 +144,14 @@ def import_dbt(
     """Import a data contract from a dbt manifest file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="dbt", source=source, schema=schema, dbt_model=model, owner=owner, id=id
+        config=cli_config(),
+        format="dbt",
+        source=source,
+        merge=merge,
+        schema=schema,
+        dbt_model=model,
+        owner=owner,
+        id=id,
     )
     _write_result(result, output)
 
@@ -157,6 +176,7 @@ def import_dbml(
             help="List of table names to import from the DBML file (repeat for multiple table names, leave empty for all tables in the file).",
         ),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     odcs_schema: Annotated[
         Optional[str], typer.Option("--json-schema", help="The location (url or path) of the ODCS JSON Schema")
@@ -171,6 +191,7 @@ def import_dbml(
         config=cli_config(),
         format="dbml",
         source=source,
+        merge=merge,
         schema=odcs_schema,
         dbml_schema=schema,
         dbml_table=table,
@@ -192,6 +213,7 @@ def import_glue(
             help="List of table ids to import from the Glue Database (repeat for multiple table ids, leave empty for all tables in the dataset)."
         ),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -201,7 +223,14 @@ def import_glue(
     """Import a data contract from AWS Glue."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="glue", source=database, schema=schema, glue_table=table, owner=owner, id=id
+        config=cli_config(),
+        format="glue",
+        source=database,
+        merge=merge,
+        schema=schema,
+        glue_table=table,
+        owner=owner,
+        id=id,
     )
     _write_result(result, output)
 
@@ -235,6 +264,7 @@ def import_bigquery(
         bool,
         typer.Option(help="Also import all table functions of the dataset from the BigQuery API."),
     ] = False,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -249,6 +279,7 @@ def import_bigquery(
         config=cli_config(),
         format="bigquery",
         source=source,
+        merge=merge,
         schema=schema,
         bigquery_project=project,
         bigquery_dataset=dataset,
@@ -280,6 +311,7 @@ databricks_table_option = Annotated[
 def import_databricks(
     source: databricks_source_option = None,
     table: databricks_table_option = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -292,6 +324,7 @@ def import_databricks(
         config=cli_config(),
         format="databricks",
         source=source,
+        merge=merge,
         schema=schema,
         unity_table_full_name=table,
         owner=owner,
@@ -310,6 +343,7 @@ def import_databricks(
 def import_unity(
     source: databricks_source_option = None,
     table: databricks_table_option = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -317,7 +351,9 @@ def import_unity(
     debug: debug_option = None,
 ):
     """Import a data contract from Databricks Unity Catalog (alias of `import databricks`)."""
-    import_databricks(source=source, table=table, output=output, schema=schema, owner=owner, id=id, debug=debug)
+    import_databricks(
+        source=source, table=table, merge=merge, output=output, schema=schema, owner=owner, id=id, debug=debug
+    )
 
 
 @import_app.command(
@@ -327,6 +363,7 @@ def import_unity(
 def import_jsonschema(
     source: Annotated[Optional[str], typer.Option(help="Path to the JSON Schema file.")] = None,
     examples: examples_option = True,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -336,7 +373,14 @@ def import_jsonschema(
     """Import a data contract from a JSON Schema file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="jsonschema", source=source, schema=schema, owner=owner, id=id, examples=examples
+        config=cli_config(),
+        format="jsonschema",
+        source=source,
+        merge=merge,
+        schema=schema,
+        owner=owner,
+        id=id,
+        examples=examples,
     )
     _write_result(result, output)
 
@@ -347,6 +391,7 @@ def import_jsonschema(
 )
 def import_xsd(
     source: Annotated[Optional[str], typer.Option(help="Path to the XML Schema (XSD) file.")] = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -356,7 +401,7 @@ def import_xsd(
     """Import a data contract from an XML Schema (XSD) file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="xsd", source=source, schema=schema, owner=owner, id=id
+        config=cli_config(), format="xsd", source=source, merge=merge, schema=schema, owner=owner, id=id
     )
     _write_result(result, output)
 
@@ -368,6 +413,7 @@ def import_xsd(
 def import_json(
     source: Annotated[Optional[str], typer.Option(help="Path to the JSON data file.")] = None,
     examples: data_examples_option = True,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -377,7 +423,14 @@ def import_json(
     """Import a data contract from a JSON file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="json", source=source, schema=schema, owner=owner, id=id, examples=examples
+        config=cli_config(),
+        format="json",
+        source=source,
+        merge=merge,
+        schema=schema,
+        owner=owner,
+        id=id,
+        examples=examples,
     )
     _write_result(result, output)
 
@@ -389,6 +442,7 @@ def import_json(
 def import_odcs(
     source: Annotated[Optional[str], typer.Option(help="Path to the ODCS data contract file.")] = None,
     examples: examples_option = True,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -398,7 +452,14 @@ def import_odcs(
     """Import a data contract from an ODCS file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="odcs", source=source, schema=schema, owner=owner, id=id, examples=examples
+        config=cli_config(),
+        format="odcs",
+        source=source,
+        merge=merge,
+        schema=schema,
+        owner=owner,
+        id=id,
+        examples=examples,
     )
     _write_result(result, output)
 
@@ -409,6 +470,7 @@ def import_odcs(
 )
 def import_parquet(
     source: Annotated[Optional[str], typer.Option(help="Path to the Parquet file.")] = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -418,7 +480,7 @@ def import_parquet(
     """Import a data contract from a Parquet file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="parquet", source=source, schema=schema, owner=owner, id=id
+        config=cli_config(), format="parquet", source=source, merge=merge, schema=schema, owner=owner, id=id
     )
     _write_result(result, output)
 
@@ -430,6 +492,7 @@ def import_parquet(
 def import_csv(
     source: Annotated[Optional[str], typer.Option(help="Path to the CSV file.")] = None,
     examples: data_examples_option = True,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -439,7 +502,14 @@ def import_csv(
     """Import a data contract from a CSV file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="csv", source=source, schema=schema, owner=owner, id=id, examples=examples
+        config=cli_config(),
+        format="csv",
+        source=source,
+        merge=merge,
+        schema=schema,
+        owner=owner,
+        id=id,
+        examples=examples,
     )
     _write_result(result, output)
 
@@ -450,6 +520,7 @@ def import_csv(
 )
 def import_protobuf(
     source: Annotated[Optional[str], typer.Option(help="Path to the Protobuf .proto file.")] = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -459,7 +530,7 @@ def import_protobuf(
     """Import a data contract from a Protobuf schema file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="protobuf", source=source, schema=schema, owner=owner, id=id
+        config=cli_config(), format="protobuf", source=source, merge=merge, schema=schema, owner=owner, id=id
     )
     _write_result(result, output)
 
@@ -471,6 +542,7 @@ def import_protobuf(
 def import_pydantic_model(
     source: Annotated[Optional[str], typer.Option(help="Path to the Python file defining the Pydantic models.")] = None,
     examples: examples_option = True,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -483,6 +555,7 @@ def import_pydantic_model(
         config=cli_config(),
         format="pydantic-model",
         source=source,
+        merge=merge,
         schema=schema,
         owner=owner,
         id=id,
@@ -500,6 +573,7 @@ def import_spark(
         Optional[str],
         typer.Option(help="Comma-separated list of Spark table names to import from the current Spark session."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -509,7 +583,7 @@ def import_spark(
     """Import a data contract from a Spark schema."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="spark", source=tables, schema=schema, owner=owner, id=id
+        config=cli_config(), format="spark", source=tables, merge=merge, schema=schema, owner=owner, id=id
     )
     _write_result(result, output)
 
@@ -540,6 +614,7 @@ def import_iceberg(
     warehouse: Annotated[
         Optional[str], typer.Option(help="Warehouse passed to the catalog (DATACONTRACT_ICEBERG_WAREHOUSE).")
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -552,6 +627,7 @@ def import_iceberg(
         config=cli_config(),
         format="iceberg",
         source=source,
+        merge=merge,
         schema=schema,
         iceberg_table=table,
         iceberg_catalog_url=catalog_url,
@@ -571,6 +647,7 @@ def import_iceberg(
 def import_excel(
     source: Annotated[Optional[str], typer.Option(help="Path to the Excel file.")] = None,
     examples: examples_option = True,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -580,7 +657,14 @@ def import_excel(
     """Import a data contract from an Excel file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="excel", source=source, schema=schema, owner=owner, id=id, examples=examples
+        config=cli_config(),
+        format="excel",
+        source=source,
+        merge=merge,
+        schema=schema,
+        owner=owner,
+        id=id,
+        examples=examples,
     )
     _write_result(result, output)
 
@@ -593,6 +677,7 @@ def import_powerbi(
     source: Annotated[
         Optional[str], typer.Option(help="Path to a Power BI .pbit, .bim, or .json semantic model file.")
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     schema: schema_option = None,
     owner: owner_option = None,
@@ -602,7 +687,7 @@ def import_powerbi(
     """Import a data contract from a Power BI semantic model (.pbit, .bim, or .json) file."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="powerbi", source=source, schema=schema, owner=owner, id=id
+        config=cli_config(), format="powerbi", source=source, merge=merge, schema=schema, owner=owner, id=id
     )
     _write_result(result, output)
 
@@ -613,6 +698,7 @@ def import_powerbi(
 )
 def import_snowflake(
     source: Annotated[Optional[str], typer.Option(help="Snowflake account name.")] = None,
+    merge: merge_option = None,
     output: output_option = None,
     database: database_option = None,
     schema: Annotated[Optional[str], typer.Option("--schema", help="Snowflake schema name.")] = None,
@@ -623,7 +709,14 @@ def import_snowflake(
     """Import a data contract from a Snowflake workspace."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="snowflake", source=source, database=database, schema=schema, owner=owner, id=id
+        config=cli_config(),
+        format="snowflake",
+        source=source,
+        merge=merge,
+        database=database,
+        schema=schema,
+        owner=owner,
+        id=id,
     )
     _write_result(result, output)
 
@@ -643,6 +736,7 @@ def import_redshift(
         Optional[List[str]],
         typer.Option(help="Name of a table to import (repeat for multiple tables, omit for all tables in the schema)."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -654,6 +748,7 @@ def import_redshift(
         config=cli_config(),
         format="redshift",
         source=source,
+        merge=merge,
         port=port,
         database=database,
         schema=schema,
@@ -679,6 +774,7 @@ def import_postgres(
         Optional[List[str]],
         typer.Option(help="Name of a table to import (repeat for multiple tables, omit for all tables in the schema)."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -690,6 +786,7 @@ def import_postgres(
         config=cli_config(),
         format="postgres",
         source=source,
+        merge=merge,
         port=port,
         database=database,
         schema=schema,
@@ -715,6 +812,7 @@ def import_gcs(
     delimiter: Annotated[
         Optional[str], typer.Option(help="For JSON: new_line, array or none. Detected automatically when omitted.")
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -723,7 +821,14 @@ def import_gcs(
     """Import a data contract from files in Google Cloud Storage."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="gcs", source=source, file_format=format, delimiter=delimiter, owner=owner, id=id
+        config=cli_config(),
+        format="gcs",
+        source=source,
+        merge=merge,
+        file_format=format,
+        delimiter=delimiter,
+        owner=owner,
+        id=id,
     )
     _write_result(result, output)
 
@@ -742,6 +847,7 @@ def import_adls(
     delimiter: Annotated[
         Optional[str], typer.Option(help="For JSON: new_line, array or none. Detected automatically when omitted.")
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -750,7 +856,14 @@ def import_adls(
     """Import a data contract from files in Azure Blob Storage / ADLS."""
     enable_debug_logging(debug)
     result = DataContract.import_from_source(
-        config=cli_config(), format="adls", source=source, file_format=format, delimiter=delimiter, owner=owner, id=id
+        config=cli_config(),
+        format="adls",
+        source=source,
+        merge=merge,
+        file_format=format,
+        delimiter=delimiter,
+        owner=owner,
+        id=id,
     )
     _write_result(result, output)
 
@@ -768,6 +881,7 @@ def import_trino(
         Optional[List[str]],
         typer.Option(help="Name of a table to import (repeat for multiple tables, omit for all tables)."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -779,6 +893,7 @@ def import_trino(
         config=cli_config(),
         format="trino",
         source=source,
+        merge=merge,
         port=port,
         catalog=catalog,
         schema=schema,
@@ -804,6 +919,7 @@ def import_oracle(
         Optional[List[str]],
         typer.Option(help="Name of a table to import (repeat for multiple tables, omit for all tables)."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -815,6 +931,7 @@ def import_oracle(
         config=cli_config(),
         format="oracle",
         source=source,
+        merge=merge,
         port=port,
         service_name=service_name,
         schema=schema,
@@ -838,6 +955,7 @@ def import_sqlserver(
         Optional[List[str]],
         typer.Option(help="Name of a table to import (repeat for multiple tables, omit for all tables)."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -849,6 +967,7 @@ def import_sqlserver(
         config=cli_config(),
         format="sqlserver",
         source=source,
+        merge=merge,
         port=port,
         database=database,
         schema=schema,
@@ -871,6 +990,7 @@ def import_mysql(
         Optional[List[str]],
         typer.Option(help="Name of a table to import (repeat for multiple tables, omit for all tables)."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -882,6 +1002,7 @@ def import_mysql(
         config=cli_config(),
         format="mysql",
         source=source,
+        merge=merge,
         port=port,
         database=database,
         mysql_table=table,
@@ -903,6 +1024,7 @@ def import_clickhouse(
         Optional[List[str]],
         typer.Option(help="Name of a table to import (repeat for multiple tables, omit for all tables)."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -914,6 +1036,7 @@ def import_clickhouse(
         config=cli_config(),
         format="clickhouse",
         source=source,
+        merge=merge,
         port=port,
         database=database,
         clickhouse_table=table,
@@ -935,6 +1058,7 @@ def import_hive(
         Optional[List[str]],
         typer.Option(help="Name of a table to import (repeat for multiple tables, omit for all tables)."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -946,6 +1070,7 @@ def import_hive(
         config=cli_config(),
         format="hive",
         source=source,
+        merge=merge,
         port=port,
         database=database,
         hive_table=table,
@@ -974,6 +1099,7 @@ def import_dremio(
         Optional[List[str]],
         typer.Option(help="Name of a table or view to import (repeat for multiple, omit for all in the path)."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -985,6 +1111,7 @@ def import_dremio(
         config=cli_config(),
         format="dremio",
         source=source,
+        merge=merge,
         port=port,
         schema=schema,
         dremio_table=table,
@@ -1011,6 +1138,7 @@ def import_s3(
     endpoint_url: Annotated[
         Optional[str], typer.Option(help="Endpoint of an S3-compatible store, e.g. http://localhost:9000.")
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -1022,6 +1150,7 @@ def import_s3(
         config=cli_config(),
         format="s3",
         source=source,
+        merge=merge,
         file_format=format,
         delimiter=delimiter,
         endpoint_url=endpoint_url,
@@ -1049,6 +1178,7 @@ def import_athena(
         Optional[List[str]],
         typer.Option(help="Name of a table to import (repeat for multiple tables, omit for all tables in the schema)."),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -1059,6 +1189,7 @@ def import_athena(
     result = DataContract.import_from_source(
         config=cli_config(),
         format="athena",
+        merge=merge,
         schema=schema,
         staging_dir=staging_dir,
         region=region,
@@ -1075,7 +1206,7 @@ def import_athena(
     epilog="Example: datacontract import odata --service-root-url https://example.com/odata/ --resource Products --output datacontract.yaml",
 )
 def import_odata(
-    service_root_url: Annotated[str, typer.Option(help="HTTP(S) root URL of the OData service.")],
+    service_root_url: Annotated[Optional[str], typer.Option(help="HTTP(S) root URL of the OData service.")] = None,
     service_document_file: Annotated[
         Optional[Path],
         typer.Option(help="Local JSON service document. Ignored when --resource is supplied."),
@@ -1102,6 +1233,7 @@ def import_odata(
             help="Path to a local OData CSDL XML or JSON file. Use either --metadata-file or --metadata-url.",
         ),
     ] = None,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -1113,6 +1245,7 @@ def import_odata(
         config=cli_config(),
         format="odata",
         source=service_root_url,
+        merge=merge,
         odata_service_document_file=service_document_file,
         odata_resource=(resource or []) + (entity_set or []) or None,
         odata_metadata_url=metadata_url,
@@ -1142,6 +1275,7 @@ def import_openapi(
         ),
     ] = None,
     examples: examples_option = True,
+    merge: merge_option = None,
     output: output_option = None,
     owner: owner_option = None,
     id: id_option = None,
@@ -1155,6 +1289,7 @@ def import_openapi(
         config=cli_config(),
         format="openapi",
         source=source,
+        merge=merge,
         openapi_operation=operation,
         owner=owner,
         id=id,

@@ -16,7 +16,12 @@ from datacontract.imports.odcs_helper import (
 
 class GlueImporter(Importer):
     def import_source(self, source: str, import_args: dict, config=None) -> OpenDataContractStandard:
-        return import_glue(source, import_args.get("glue_table"), config=config)
+        return import_glue(
+            source,
+            import_args.get("glue_table"),
+            config=config,
+            optional_tables=import_args.get("merge_optional_tables"),
+        )
 
 
 def glue_client(region: str = None, config=None):
@@ -61,7 +66,14 @@ def get_glue_tables(database_name: str, region: str = None, config=None) -> List
     return table_names
 
 
-def get_glue_table_schema(database_name: str, table_name: str, region: str = None, config=None) -> List[Dict]:
+def get_glue_table_schema(
+    database_name: str,
+    table_name: str,
+    region: str = None,
+    config=None,
+    *,
+    return_none_on_missing: bool = False,
+) -> List[Dict] | None:
     """Get the schema of a Glue table."""
     glue = glue_client(region, config)
 
@@ -69,10 +81,10 @@ def get_glue_table_schema(database_name: str, table_name: str, region: str = Non
         response = glue.get_table(DatabaseName=database_name, Name=table_name)
     except glue.exceptions.EntityNotFoundException:
         print(f"Table {table_name} not found in database {database_name}.")
-        return []
+        return None if return_none_on_missing else []
     except Exception as e:
         print(f"Error: {e}")
-        return []
+        return None if return_none_on_missing else []
 
     table_schema = response["Table"]["StorageDescriptor"]["Columns"]
 
@@ -93,6 +105,7 @@ def import_glue(
     source: str,
     table_names: List[str],
     config=None,
+    optional_tables: set[str] | None = None,
 ) -> OpenDataContractStandard:
     """Import the schema of a Glue database."""
     catalogid, location_uri = get_glue_database(source, config=config)
@@ -115,20 +128,28 @@ def import_glue(
     )
     odcs.servers = [server]
 
-    odcs.schema_ = create_schema_objects(source, table_names, config=config)
+    odcs.schema_ = create_schema_objects(source, table_names, config=config, skip_missing=optional_tables is not None)
     report_unmapped_types(odcs, fallback="string")
 
     return odcs
 
 
 def create_schema_objects(
-    database_name: str, table_names: List[str], region: str = None, config=None
+    database_name: str,
+    table_names: List[str],
+    region: str = None,
+    config=None,
+    skip_missing: bool = False,
 ) -> List[SchemaObject]:
     """Read each table from the Glue Data Catalog and turn it into a schema object."""
     schemas = []
 
     for table_name in table_names:
-        table_schema = get_glue_table_schema(database_name, table_name, region, config)
+        table_schema = get_glue_table_schema(
+            database_name, table_name, region, config, return_none_on_missing=skip_missing
+        )
+        if table_schema is None:
+            continue
 
         properties = []
         for column in table_schema:

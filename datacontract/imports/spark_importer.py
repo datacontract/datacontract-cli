@@ -29,13 +29,15 @@ class SparkImporter(Importer):
         """Imports data from a Spark source into an ODCS data contract."""
         dataframe = import_args.get("dataframe", None)
         description = import_args.get("description", None)
-        return import_spark(source, dataframe, description)
+        optional_tables = import_args.get("merge_optional_tables")
+        return import_spark(source, dataframe, description, optional_tables=optional_tables)
 
 
 def import_spark(
     source: str,
     dataframe: DataFrame | None = None,
     description: str | None = None,
+    optional_tables: set[str] | None = None,
 ) -> OpenDataContractStandard:
     """Imports schema(s) from Spark into an ODCS data contract."""
 
@@ -63,8 +65,14 @@ def import_spark(
     if not source:
         raise ValueError("Either 'dataframe' or a valid 'source' must be provided")
 
+    optional_keys = {t.casefold() for t in (optional_tables or ())}
     for table_name in map(str.strip, source.split(",")):
-        df = spark.read.table(table_name)
+        try:
+            df = spark.read.table(table_name)
+        except Exception:
+            if table_name.casefold() in optional_keys:
+                continue
+            raise
         schema_obj = import_from_spark_df(spark, table_name, df, description)
         odcs.schema_.append(schema_obj)
 
