@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract api` no longer sends its schema registry password to a registry named in a request header
 - `datacontract api` sends its Azure login only to Azure storage hosts
 - `datacontract export pydantic-model` and `sqlalchemy` rename names that are not Python identifiers, which could add code to the output, and keep the original name as alias or column name
+- `datacontract export dbt-staging-sql` no longer lets the contract id, a schema name or a property name add dbt template code or SQL to the output
 - `datacontract dbt sync` writes `{{`, `{%` and `{#` in the text of a contract as text, so dbt no longer runs them as template code
 - `datacontract api` no longer reads local files referenced with `$ref` in a Data Contract Specification contract
 - `datacontract api` refuses a `schema` URL on a private network address for `/lint`, unless the server runs with `--allow-private-network`
