@@ -24,9 +24,12 @@ If the API requires authentication, set the value for the `Authorization` header
 
 ```bash
 # .env
+DATACONTRACT_API_LOCATION="https://api.example.com/orders"
 DATACONTRACT_API_HEADER_AUTHORIZATION="Bearer <token>"
 DATACONTRACT_API_HEADER_X_API_KEY="<api-key>"
 ```
+
+`DATACONTRACT_API_LOCATION` pins the destination that receives credentials from the process environment and overrides the contract's `location`. For credentials intentionally paired with a contract-selected location, put them in a [configuration file](../configuration.md#config-file-yaml) instead.
 
 For public endpoints, skip this step.
 
@@ -191,6 +194,6 @@ Authentication options and data type handling: **[HTTP API Reference](../referen
 
 ## Troubleshooting
 
-- **`401` / `403`**: set `DATACONTRACT_API_HEADER_AUTHORIZATION` including the scheme (e.g. `Bearer eyJ...`), not just the raw token, or `DATACONTRACT_API_HEADER_X_API_KEY` if the API expects an `X-API-Key` header.
+- **`401` / `403`**: set `DATACONTRACT_API_LOCATION` to the trusted endpoint and set `DATACONTRACT_API_HEADER_AUTHORIZATION` including the scheme (e.g. `Bearer eyJ...`), not just the raw token, or `DATACONTRACT_API_HEADER_X_API_KEY` if the API expects an `X-API-Key` header.
 - **`Variable orderId referenced in ... is not set`**: the endpoint has a path or query parameter without an example or default. Set it in the environment or a `.env` file, or write a default into the `location` (`${orderId:-ORD-1001}`).
 - **Schema checks fail on a wrapped response**: if the API returns `{"data": [...]}` instead of a plain array, model the wrapper object in the schema, or set `delimiter` accordingly (`array` for a JSON array of records, `none` for a single object).

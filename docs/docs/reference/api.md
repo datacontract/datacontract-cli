@@ -23,10 +23,13 @@ servers:
 
 | Variable | Example | Description |
 |---|---|---|
+| `DATACONTRACT_API_LOCATION` | `https://api.example.com/orders` | Trusted API location used instead of the contract's `location` |
 | `DATACONTRACT_API_HEADER_AUTHORIZATION` | `Bearer <token>` | Value for the `Authorization` header (optional) |
 | `DATACONTRACT_API_HEADER_X_API_KEY` | `<api-key>` | Value for the `X-API-Key` header (optional) |
 
-The `location` (URL) and `delimiter` (`new_line`, `array`, or `none`) come from the contract's `servers` block. The `location` may contain [variables](../configuration.md#variables-in-the-data-contract), such as `https://api.example.com/orders/${orderId:-ORD-1001}`.
+Credentials read from the process environment are sent only when `DATACONTRACT_API_LOCATION` pins their destination; that location overrides the contract. Without that override, credentials supplied explicitly through a config file or the Python `Config` API belong to that operation and continue to use its contract-selected location.
+
+Without an override, the `location` (URL) and `delimiter` (`new_line`, `array`, or `none`) come from the contract's `servers` block. The `location` may contain [variables](../configuration.md#variables-in-the-data-contract), such as `https://api.example.com/orders/${orderId:-ORD-1001}`.
 
 ## Request
 

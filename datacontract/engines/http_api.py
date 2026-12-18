@@ -13,12 +13,29 @@ from urllib3.exceptions import NewConnectionError
 from datacontract.config import Config
 
 
-def api_headers(config: Config) -> dict[str, str]:
-    """The configured credential headers."""
+def api_headers(config: Config, contract_selected_location: bool = False) -> dict[str, str]:
+    """The configured credential headers, with contract-selected destinations confined when requested.
+
+    A credential supplied explicitly with ``Config`` belongs to that operation and
+    may accompany its contract. When the contract selects the location, a
+    process-environment credential belongs to the operator, so it is usable only
+    when the environment also overrides the API location.
+    """
     headers = {}
-    if config.get_api_header_authorization() is not None:
+    environment_location_is_pinned = (
+        config.option_source("api_location") == "env" and bool(config.get_api_location())
+    )
+    if config.get_api_header_authorization() is not None and (
+        not contract_selected_location
+        or config.option_source("api_header_authorization") != "env"
+        or environment_location_is_pinned
+    ):
         headers["Authorization"] = config.get_api_header_authorization()
-    if config.get_api_header_x_api_key() is not None:
+    if config.get_api_header_x_api_key() is not None and (
+        not contract_selected_location
+        or config.option_source("api_header_x_api_key") != "env"
+        or environment_location_is_pinned
+    ):
         headers["X-API-Key"] = config.get_api_header_x_api_key()
     return headers
 

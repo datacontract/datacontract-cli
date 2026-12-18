@@ -598,7 +598,10 @@ def _fetch_api_response(
         if limited
         else {"timeout": (config.get_connect_timeout(), None)}
     )
-    headers = {"Accept": "application/json, application/yaml;q=0.9, */*;q=0.8", **api_headers(config)}
+    headers = {
+        "Accept": "application/json, application/yaml;q=0.9, */*;q=0.8",
+        **api_headers(config, contract_selected_location=True),
+    }
     # a string is the JSON text as written, anything else is converted to JSON
     if isinstance(body, str):
         headers["Content-Type"] = "application/json"

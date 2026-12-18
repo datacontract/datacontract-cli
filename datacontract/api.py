@@ -595,8 +595,8 @@ _ENVIRONMENT_CREDENTIAL_TARGETS: dict[str, tuple[str, str | None, tuple[str, ...
     # option pins it), so an environment-held SASL password can never be paired
     # with a posted contract safely -- host_field is None, so it is always rejected.
     "kafka": ("broker host", None, ("kafka_sasl_password",)),
-    # Nothing pins an API server's location or a HANA host either.
-    "api": ("location", None, ("api_header_authorization", "api_header_x_api_key")),
+    "api": ("location", "api_location", ("api_header_authorization", "api_header_x_api_key")),
+    # Nothing pins a HANA host.
     "hana": ("host", None, ("hana_password",)),
 }
 

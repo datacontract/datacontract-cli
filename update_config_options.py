@@ -22,6 +22,7 @@ GROUPS = {
     "entropy_data": "Entropy Data (publishing, remote contracts)",
     "datamesh_manager": "Entropy Data (publishing, remote contracts)",
     "datacontract_manager": "Entropy Data (publishing, remote contracts)",
+    "api_location": "General",
     "api_header": "General",
     "custom_quality_checks": "General",
     "max_errors": "General",

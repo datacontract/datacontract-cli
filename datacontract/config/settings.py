@@ -33,6 +33,7 @@ _TRUTHY = ("1", "true", "yes", "y", "on")
 # Config option (field name) -> the property in the contract's ``servers`` block
 # it overrides when set. Single source for the generated docs notes.
 SERVER_OVERRIDE_OPTIONS = {
+    "api_location": "location",
     "athena_catalog": "catalog",
     "athena_schema": "schema",
     "athena_staging_dir": "stagingDir",
@@ -116,6 +117,7 @@ class Config(BaseSettings):
     datacontract_manager_host: str | None = Field(None, validation_alias="DATACONTRACT_MANAGER_HOST")
 
     # general
+    api_location: str | None = None
     api_header_authorization: SecretStr | None = None
     api_header_x_api_key: SecretStr | None = None
     custom_quality_checks: str | None = None
@@ -572,6 +574,9 @@ class Config(BaseSettings):
         return self._deprecated_str_option("datacontract_manager_host", "entropy_data_host", required)
 
     # --- api ---
+    def get_api_location(self, required: bool = False) -> str | None:
+        return self._str_option("api_location", required)
+
     def get_api_header_authorization(self, required: bool = False) -> str | None:
         return self._str_option("api_header_authorization", required)
 

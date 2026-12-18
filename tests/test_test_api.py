@@ -10,7 +10,7 @@ from urllib3.exceptions import NewConnectionError
 
 from datacontract.config import Config
 from datacontract.data_contract import DataContract
-from datacontract.engines.http_api import _is_public, _PublicHTTPSConnection
+from datacontract.engines.http_api import _is_public, _PublicHTTPSConnection, api_headers
 
 logging.basicConfig(level=logging.DEBUG, force=True)
 
@@ -155,6 +155,29 @@ def test_credential_headers(api):
     assert run.result == "passed", run.pretty()
     assert api.methods == ["GET"]
     assert (api.headers[0]["Authorization"], api.headers[0]["X-API-Key"]) == ("Bearer token", "key")
+
+
+@pytest.mark.parametrize(
+    ("variable", "header"),
+    [
+        ("DATACONTRACT_API_HEADER_AUTHORIZATION", "Authorization"),
+        ("DATACONTRACT_API_HEADER_X_API_KEY", "X-API-Key"),
+    ],
+)
+def test_environment_credential_headers_require_an_environment_pinned_location(monkeypatch, variable, header):
+    monkeypatch.setenv(variable, "operator-secret")
+    monkeypatch.delenv("DATACONTRACT_API_LOCATION", raising=False)
+    config = Config.resolve(None)
+
+    assert header not in api_headers(config, contract_selected_location=True)
+
+    monkeypatch.setenv("DATACONTRACT_API_LOCATION", "")
+
+    assert header not in api_headers(config, contract_selected_location=True)
+
+    monkeypatch.setenv("DATACONTRACT_API_LOCATION", "https://operator.example/orders")
+
+    assert api_headers(config, contract_selected_location=True)[header] == "operator-secret"
 
 
 def test_error_response_is_explained(api):

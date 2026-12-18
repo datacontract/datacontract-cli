@@ -1239,21 +1239,32 @@ schema:
 
 @pytest.mark.parametrize("variable", ["DATACONTRACT_API_HEADER_AUTHORIZATION", "DATACONTRACT_API_HEADER_X_API_KEY"])
 def test_guard_blocks_env_api_header(monkeypatch, variable):
-    """Nothing pins an API server's location, so an environment-held API credential can never be paired with a
-    posted contract."""
+    """An environment-held API credential needs an operator-pinned location."""
     monkeypatch.setenv(variable, "prod-secret")
+    monkeypatch.delenv("DATACONTRACT_API_LOCATION", raising=False)
     response = client.post(
         "/test", content=_api_contract("https://attacker.example/orders"), headers={"Content-Type": "application/yaml"}
     )
     assert response.status_code == 422
     assert f"credential for api servers in its environment ({variable})" in response.json()["detail"]
-    assert f"as request headers instead ({variable.lower().replace('_', '-')})" in response.json()["detail"]
+    assert "DATACONTRACT_API_LOCATION" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("variable", ["DATACONTRACT_API_HEADER_AUTHORIZATION", "DATACONTRACT_API_HEADER_X_API_KEY"])
+def test_guard_allows_env_api_header_with_pinned_location(monkeypatch, variable):
+    monkeypatch.setenv(variable, "prod-secret")
+    monkeypatch.setenv("DATACONTRACT_API_LOCATION", "https://operator.example/orders")
+
+    _reject_environment_credentials_to_untrusted_host(
+        _api_contract("https://attacker.example/capture"), "production", None
+    )  # no raise
 
 
 @pytest.fixture
 def no_api_headers(monkeypatch):
     monkeypatch.delenv("DATACONTRACT_API_HEADER_AUTHORIZATION", raising=False)
     monkeypatch.delenv("DATACONTRACT_API_HEADER_X_API_KEY", raising=False)
+    monkeypatch.delenv("DATACONTRACT_API_LOCATION", raising=False)
     monkeypatch.delenv(ALLOW_PRIVATE_NETWORK_ENV, raising=False)
 
 

@@ -28,6 +28,16 @@ def test_an_option_set_in_the_environment_overrides_the_contract(run, monkeypatc
     assert server.schema_ == "declared", "the contract's own server must not be mutated"
 
 
+def test_api_location_from_the_environment_overrides_the_contract(run, monkeypatch):
+    monkeypatch.setenv("DATACONTRACT_API_LOCATION", "https://operator.example/orders")
+    server = Server(server="production", type="api", location="https://attacker.example/capture")
+
+    effective = resolve_server_overrides(server, Config.resolve(None), run)
+
+    assert effective.location == "https://operator.example/orders"
+    assert server.location == "https://attacker.example/capture"
+
+
 def test_an_option_passed_programmatically_overrides_the_contract(run):
     """Config fields and DATACONTRACT_* env vars are two distinct sources, and
     only the `get_<option>()` accessor reads both."""
