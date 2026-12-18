@@ -91,9 +91,7 @@ def test_schema_names_become_safe_unique_variables():
 def test_field_names_are_quoted_as_python_strings():
     names = ['say "hi"', "back\\slash", "line\nbreak", 'x", __import__("os").system("id"), "', "Größe"]
 
-    code = to_spark(
-        _contract(SchemaObject(name="safe", properties=[SchemaProperty(name=name) for name in names]))
-    )
+    code = to_spark(_contract(SchemaObject(name="safe", properties=[SchemaProperty(name=name) for name in names])))
 
     struct_type = ast.parse(code).body[0].value
     assert [field.args[0].value for field in struct_type.args[0].elts] == names
