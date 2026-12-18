@@ -33,7 +33,7 @@ def contract_file(tmp_path) -> Path:
 
 @pytest.fixture
 def client(contract_file) -> TestClient:
-    return TestClient(create_app(contract_file))
+    return TestClient(create_app(contract_file), base_url="http://localhost")
 
 
 def test_edit_offers_to_initialize_a_missing_file(tmp_path):
@@ -150,7 +150,7 @@ def test_index_without_language_leaves_the_editor_default(client):
 
 
 def test_index_with_language_passes_the_locale_to_the_editor(contract_file):
-    response = TestClient(create_app(contract_file, language="sv")).get("/")
+    response = TestClient(create_app(contract_file, language="sv"), base_url="http://localhost").get("/")
     assert 'locale: "sv",' in response.text
     assert '<html lang="sv">' in response.text
     assert '"Sparade " + ' in response.text
@@ -232,6 +232,22 @@ def test_write_file(client, contract_file):
     assert contract_file.read_text(encoding="utf-8") == updated
 
 
+def test_loopback_server_rejects_other_host_names(contract_file):
+    client = TestClient(create_app(contract_file))
+    for host in ("localhost:4243", "127.0.0.1:4243", "127.0.0.2:4243", "[::1]:4243"):
+        assert client.get("/api/health", headers={"Host": host}).status_code == 200
+
+    rebound = {"Host": "evil.example:4243"}
+    assert client.get("/api/files/datacontract.yaml", headers=rebound).status_code == 400
+    assert client.put("/api/files/datacontract.yaml", content="overwritten", headers=rebound).status_code == 400
+    assert contract_file.read_text(encoding="utf-8") == YAML_CONTENT
+
+
+def test_server_bound_to_all_interfaces_accepts_any_host_name(contract_file):
+    client = TestClient(create_app(contract_file, host="0.0.0.0"), base_url="http://my-machine.local:4243")
+    assert client.get("/api/health").status_code == 200
+
+
 def test_read_other_file_is_forbidden(client):
     response = client.get("/api/files/other.yaml")
     assert response.status_code == 403
@@ -252,7 +268,7 @@ def test_test_endpoint_is_available(client):
 
 def test_test_endpoint_requires_the_api_key_when_one_is_set(contract_file, monkeypatch):
     monkeypatch.setenv("DATACONTRACT_CLI_API_KEY", "secret")
-    client = TestClient(create_app(contract_file))
+    client = TestClient(create_app(contract_file), base_url="http://localhost")
 
     assert client.post("/test", content="invalid: [yaml").status_code == 401
     assert client.post("/test", content="invalid: [yaml", headers={"x-api-key": "secret"}).status_code == 200
@@ -264,7 +280,9 @@ def test_editor_assets_are_proxied_and_cached(contract_file):
     upstream_response.content = b"console.log('editor');"
     upstream_response.headers = {"content-type": "application/javascript; charset=utf-8"}
 
-    client = TestClient(create_app(contract_file, editor_assets_url="https://example.com/editor/dist/"))
+    client = TestClient(
+        create_app(contract_file, editor_assets_url="https://example.com/editor/dist/"), base_url="http://localhost"
+    )
     with patch("requests.get", return_value=upstream_response) as mock_get:
         response = client.get("/editor/datacontract-editor.es.js")
         assert response.status_code == 200
@@ -294,7 +312,7 @@ def test_bundled_editor_assets_are_shipped_with_the_package():
 
 
 def test_editor_assets_are_served_from_bundled_files_without_network(contract_file):
-    client = TestClient(create_app(contract_file))
+    client = TestClient(create_app(contract_file), base_url="http://localhost")
     with patch("requests.get") as mock_get:
         response = client.get("/editor/datacontract-editor.es.js")
         assert response.status_code == 200
@@ -306,13 +324,13 @@ def test_editor_assets_are_served_from_bundled_files_without_network(contract_fi
 
 
 def test_missing_local_editor_asset_returns_404(contract_file, tmp_path):
-    client = TestClient(create_app(contract_file, editor_assets_dir=tmp_path))
+    client = TestClient(create_app(contract_file, editor_assets_dir=tmp_path), base_url="http://localhost")
     response = client.get("/editor/does-not-exist.js")
     assert response.status_code == 404
 
 
 def test_editor_assets_path_traversal_is_rejected(contract_file):
-    client = TestClient(create_app(contract_file))
+    client = TestClient(create_app(contract_file), base_url="http://localhost")
     with patch("requests.get") as mock_get:
         response = client.get("/editor/..%2f..%2fsecrets.txt")
         assert response.status_code == 404

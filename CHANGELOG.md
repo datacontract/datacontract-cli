@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract test` reports a check that did not run as an error (exit code 1) instead of a warning (#1877 @SreeramaYeshwanthGowd)
 
 ### Security
+- `datacontract edit` refuses requests for host names other than localhost, so websites cannot reach it through DNS rebinding
 - JSON Schema validation no longer retrieves nested external `$ref` URLs or files
 - `datacontract api` stops a `schema` of `POST /lint` that takes longer than 5 seconds to validate the contract
 - `datacontract test` no longer runs SQL placed in the schema names, property names, types, file paths or encoding of a contract for JSON, CSV, Parquet and Delta files (@SreeramaYeshwanthGowd)

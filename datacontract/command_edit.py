@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import mimetypes
 import os
@@ -238,12 +239,20 @@ def _generate_index_html(filename: str, ai_config: dict | None = None, language:
 """
 
 
+def _is_loopback(host: str | None) -> bool:
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def create_app(
     file_path: Path,
     editor_assets_url: str | None = None,
     editor_assets_dir: Path = BUNDLED_EDITOR_ASSETS_DIR,
     open_browser_url: str | None = None,
     language: str | None = None,
+    host: str = "127.0.0.1",
 ):
     """
     Create the FastAPI app serving the Data Contract Editor for a single local file.
@@ -272,6 +281,16 @@ def create_app(
         yield
 
     edit_app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+
+    if _is_loopback(host):
+
+        @edit_app.middleware("http")
+        async def reject_foreign_host_names(request: Request, call_next):
+            # A website can point its own host name at 127.0.0.1 (DNS rebinding) and then reach this
+            # server as same-origin, so only loopback names are accepted.
+            if not _is_loopback(request.url.hostname):
+                return PlainTextResponse("Invalid host header", status_code=status.HTTP_400_BAD_REQUEST)
+            return await call_next(request)
 
     @edit_app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index():
@@ -463,5 +482,6 @@ def edit(
         editor_assets_url=assets_url,
         open_browser_url=url if open_browser else None,
         language=language,
+        host=host,
     )
     uvicorn.run(edit_app, port=port, host=host, log_level="warning")
