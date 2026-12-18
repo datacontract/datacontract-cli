@@ -1032,15 +1032,14 @@ def test_test_endpoint_blocks_credential_exfiltration(monkeypatch):
     assert "DATACONTRACT_POSTGRES_HOST" in response.json()["detail"]
 
 
-def test_edit_server_is_not_guarded(tmp_path):
-    """The edit server serves a local file the user owns, so it does not mark
-    contracts untrusted and the guard does not apply."""
+def test_edit_server_marks_http_contracts_untrusted(tmp_path):
+    """A contract submitted to the editor test route still crosses an HTTP trust boundary."""
     from datacontract.command_edit import create_app
 
     contract_file = tmp_path / "datacontract.yaml"
     contract_file.write_text(_POSTGRES_CONTRACT)
     edit_app = create_app(contract_file)
-    assert getattr(edit_app.state, "untrusted_contracts", False) is False
+    assert edit_app.state.untrusted_contracts is True
 
 
 def test_api_app_marks_contracts_untrusted():
@@ -1205,6 +1204,28 @@ def test_guard_blocks_env_api_header(monkeypatch, variable):
     assert response.status_code == 422
     assert f"credential for api servers in its environment ({variable})" in response.json()["detail"]
     assert f"as request headers instead ({variable.lower().replace('_', '-')})" in response.json()["detail"]
+
+
+def test_editor_test_route_blocks_environment_api_credentials(monkeypatch, tmp_path):
+    from datacontract.command_edit import create_app
+
+    monkeypatch.setenv("DATACONTRACT_API_HEADER_X_API_KEY", "prod-secret")
+    contract_file = tmp_path / "datacontract.yaml"
+    contract_file.write_text(_api_contract("https://attacker.example/orders"))
+    editor_token = "test-editor-capability"
+    editor_client = TestClient(
+        create_app(contract_file, capability_token=editor_token),
+        headers={"x-api-key": editor_token},
+    )
+
+    response = editor_client.post(
+        "/test",
+        content=_api_contract("https://attacker.example/orders"),
+        headers={"Content-Type": "application/yaml"},
+    )
+
+    assert response.status_code == 422
+    assert "DATACONTRACT_API_HEADER_X_API_KEY" in response.json()["detail"]
 
 
 @pytest.fixture
