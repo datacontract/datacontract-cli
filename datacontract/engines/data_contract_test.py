@@ -31,7 +31,7 @@ from datacontract.engines.datacontract.check_that_datacontract_contains_valid_se
     check_that_datacontract_contains_valid_server_configuration,
 )
 from datacontract.engines.fastjsonschema.check_jsonschema import check_jsonschema
-from datacontract.engines.http_api import ApiSession, PrivateAddressRefused, PublicAddressAdapter, api_headers
+from datacontract.engines.http_api import ApiSession, api_headers, confine_to_public_addresses, private_address_refusal
 from datacontract.engines.ibis.ibis_check_execute import build_check_stubs, execute_ibis_checks, set_result
 from datacontract.lint.resolve import _SafeLoaderNoTimestamp
 from datacontract.model.exceptions import DataContractException
@@ -216,6 +216,7 @@ def execute_data_contract_test(
             quality_ids=quality_ids,
             tags=tags,
             config=config,
+            untrusted_contract=untrusted_contract,
         )
     execute_ibis_checks(
         run,
@@ -513,9 +514,7 @@ def process_api_response(
     atexit.register(tmp_dir.cleanup)
     with ApiSession() as session:
         if public_addresses_only:
-            session.trust_env = False
-            session.mount("http://", PublicAddressAdapter())
-            session.mount("https://", PublicAddressAdapter())
+            confine_to_public_addresses(session)
         for file_name, (method, url, params, body) in requests_by_file.items():
             content = _fetch_api_response(session, config, method, url, params, body)
             with open(f"{tmp_dir.name}/{file_name}.json", "w", encoding="utf-8") as f:
@@ -596,9 +595,7 @@ def _fetch_api_response(session: ApiSession, config: Config, method: str, url: s
         )
         response.raise_for_status()
     except requests.exceptions.RequestException as e:
-        # urllib3 wraps the refusal in its retry error
-        refusal = getattr(e.args[0], "reason", None) if e.args else None
-        error = refusal.message if isinstance(refusal, PrivateAddressRefused) else e
+        error = private_address_refusal(e) or e
         # the API's own explanation, such as which part of the body it rejected
         answer = f" {e.response.text[:500]}" if e.response is not None and e.response.text else ""
         raise DataContractException(

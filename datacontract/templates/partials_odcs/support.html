@@ -36,7 +36,7 @@
               <div class="text-sm font-medium text-gray-500">Channel</div>
               <div class="mt-1 text-sm text-gray-900 break-all">
                 {% if channel.url is defined and channel.url %}
-                  <a href="{{ channel.url }}" target="_blank" rel="noopener noreferrer"
+                  <a href="{{ channel.url | link }}" target="_blank" rel="noopener noreferrer"
                      class="text-indigo-600 hover:text-indigo-500">{{ channel.channel }}</a>
                 {% else %}
                   <span>{{ channel.channel }}</span>
@@ -64,7 +64,7 @@
             <td class="px-4 py-3 sm:pr-6 align-top min-w-[10rem]">
               <div class="text-sm font-medium text-gray-500">Invitation</div>
               <div class="mt-1 text-sm text-gray-900 break-all">
-                <a href="{{ channel.invitationUrl }}" target="_blank" rel="noopener noreferrer"
+                <a href="{{ channel.invitationUrl | link }}" target="_blank" rel="noopener noreferrer"
                    class="text-indigo-600 hover:text-indigo-500">Invitation link</a>
               </div>
             </td>

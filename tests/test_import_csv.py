@@ -101,3 +101,16 @@ schema:
     """
     print("Result", result.to_yaml())
     assert yaml.safe_load(result.to_yaml()) == yaml.safe_load(expected)
+
+
+def test_a_column_name_is_not_read_as_sql(tmp_path):
+    name = 'id" FROM "it\'s"; DROP VIEW "it\'s"; --'
+    source = tmp_path / "it's.csv"
+    quoted = name.replace('"', '""')
+    source.write_text(f'n,"{quoted}"\n1,abc\n2,def\n')
+
+    schema = DataContract.import_from_source("csv", str(source)).schema_[0]
+
+    assert schema.name == "it's"
+    assert [prop.name for prop in schema.properties] == ["n", name]
+    assert sorted(schema.properties[1].examples) == ["abc", "def"]

@@ -465,6 +465,10 @@ schema:
         ("gcs", "{path}"),
         ("azure", "{path}"),
         ("azure", "https://internal.example.com/orders.json"),
+        ("azure", "wasbs://container@attacker.example/orders.json"),
+        ("azure", "abfss://container@account.dfs.core.windows.net.attacker.example/orders.json"),
+        ("azure", "abfss://container@account.dfs.core.windows.net@attacker.example/orders.json"),
+        ("azure", "az://account.attacker.example/container/orders.json"),
         ("s3", "{{model}}"),
     ],
 )
@@ -487,6 +491,11 @@ def test_an_untrusted_remote_server_cannot_point_at_a_local_file(server_type, lo
         ("azure", "abfss://container@account.dfs.core.windows.net/orders.json"),
         ("azure", "az://container/orders.json"),
         ("azure", "https://account.blob.core.windows.net/container/orders/"),
+        ("azure", "wasbs://container@account.blob.core.windows.net/orders.json"),
+        ("azure", "az://account.blob.core.windows.net/container/orders.json"),
+        ("azure", "abfss://container@account.dfs.core.usgovcloudapi.net/orders.json"),
+        ("azure", "abfss://workspace@onelake.dfs.fabric.microsoft.com/lakehouse/Files/orders.json"),
+        ("azure", "abfss://container@account/orders.json"),
     ],
 )
 def test_the_documented_remote_locations_are_accepted(server_type, location):
@@ -631,6 +640,23 @@ def test_an_operator_can_allow_local_files(data_file, monkeypatch):
     response = client.post("/test", content=_contract(data_file), headers={"Content-Type": "application/yaml"})
 
     assert response.status_code == 200
+
+
+def test_an_allowed_duckdb_database_gives_no_access_to_other_files(tmp_path, secret_file, monkeypatch):
+    monkeypatch.setenv(ALLOW_LOCAL_FILES_ENV, "true")
+    database = tmp_path / "orders.duckdb"
+    with duckdb.connect(str(database)) as con:
+        con.sql("CREATE TABLE orders AS SELECT '1' AS id")
+
+    def test(query: str):
+        contract = _contract(database, query, 1).replace("type: local", "type: duckdb").replace("path:", "database:")
+        response = client.post("/test", content=contract, headers={"Content-Type": "application/yaml"})
+        return response.text, [c["result"] for c in response.json()["checks"] if c["type"] == "model_quality_sql"]
+
+    text, _ = test(f"SELECT content FROM read_text('{secret_file}')")
+    assert "super-secret-value" not in text
+
+    assert test("SELECT count(*) FROM orders")[1] == ["passed"]
 
 
 def test_a_caller_cannot_opt_themselves_in(data_file):

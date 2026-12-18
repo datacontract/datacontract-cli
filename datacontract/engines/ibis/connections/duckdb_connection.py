@@ -34,7 +34,12 @@ def _import_duckdb():
 _REMOTE_LOCATION = {
     "s3": re.compile(r"s3[an]?://"),
     "gcs": re.compile(r"(gs|gcs|s3)://"),  # duckdb's S3 reader needs s3:// for GCS
-    "azure": re.compile(r"(abfss?|az|azure|wasbs?)://|https://[a-z0-9]+\.blob\.core\.windows\.net/"),
+    # The host receives an access token, so it is either an account or container name or one of Microsoft's.
+    "azure": re.compile(
+        r"(abfss?|az|azure|wasbs?)://([^/@]*@)?[\w$-]+"
+        r"(\.(blob|dfs)\.(core\.(windows\.net|chinacloudapi\.cn|usgovcloudapi\.net)|fabric\.microsoft\.com))?(/|$)"
+        r"|https://[a-z0-9]+\.blob\.core\.windows\.net/"
+    ),
 }
 
 

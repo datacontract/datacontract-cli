@@ -85,7 +85,10 @@ def connect_ibis(
         return ibis.duckdb.from_connection(con)
 
     if server_type == "duckdb":
-        return _connect_duckdb_database(ibis, server, run, config)
+        con = _connect_duckdb_database(ibis, server, run, config)
+        if untrusted_contract and con is not None:
+            restrict_to_paths(con.con, [])
+        return con
 
     if server_type == "iceberg":
         from datacontract.engines.ibis.connections.iceberg import read_iceberg_tables
@@ -702,6 +705,19 @@ def _connect_sqlserver(ibis, server: Server, config: Config, untrusted_contract:
     return ibis.mssql.from_connection(con)
 
 
+def sqlserver_authentication(config: Config) -> str:
+    """The login mode, in lower case.
+
+    TRUSTED_CONNECTION predates the AUTHENTICATION variable, so it only fills in when no
+    mode was chosen. Letting it override instead would mean a leftover flag silently
+    downgrades a configured Entra ID login to Windows auth, with no error to explain it.
+    """
+    authentication = config.get_sqlserver_authentication()
+    if authentication is None:
+        return "windows" if config.get_sqlserver_trusted_connection(default=False) else "sql"
+    return authentication.strip().lower()
+
+
 def _sqlserver_connection_kwargs(server: Server, config: Config, untrusted_contract: bool = False) -> dict:
     """Build the ``pyodbc.connect`` kwargs, selecting the auth mode from env vars.
 
@@ -738,21 +754,13 @@ def _sqlserver_connection_kwargs(server: Server, config: Config, untrusted_contr
             engine="datacontract-cli",
         )
 
-    # TRUSTED_CONNECTION predates the AUTHENTICATION variable, so it only fills in when no
-    # mode was chosen. Letting it override instead would mean a leftover flag silently
-    # downgrades a configured Entra ID login to Windows auth, with no error to explain it.
-    authentication = config.get_sqlserver_authentication()
-    trusted_connection = config.get_sqlserver_trusted_connection(default=False)
-    if trusted_connection:
+    authentication = sqlserver_authentication(config)
+    if config.get_sqlserver_trusted_connection(default=False):
         logger.warning(
             "DATACONTRACT_SQLSERVER_TRUSTED_CONNECTION is deprecated and will be removed in a "
             "future release, use DATACONTRACT_SQLSERVER_AUTHENTICATION=windows instead."
         )
-    if authentication is None:
-        authentication = "windows" if trusted_connection else "sql"
-    else:
-        authentication = authentication.strip().lower()
-        if trusted_connection and authentication != "windows":
+        if authentication != "windows":
             logger.warning(
                 "DATACONTRACT_SQLSERVER_TRUSTED_CONNECTION is ignored because "
                 "DATACONTRACT_SQLSERVER_AUTHENTICATION=%s is set.",

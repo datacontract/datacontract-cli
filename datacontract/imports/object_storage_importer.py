@@ -165,6 +165,7 @@ def schema_name(location: str) -> str:
 def _read_columns(server: Server, location: str, format: str, config=None):
     from datacontract.engines.ibis.connections.duckdb_connection import (
         _import_duckdb,
+        _sql_literal,
         setup_azure_connection,
         setup_s3_connection,
     )
@@ -175,7 +176,7 @@ def _read_columns(server: Server, location: str, format: str, config=None):
     setup(con, server, config)
     if format == "delta":
         con.sql("update extensions;")
-    reader = _READERS[format].format(location=location)
+    reader = _READERS[format].format(location=_sql_literal(location))
     try:
         return [(row[0], row[1]) for row in con.sql(f"DESCRIBE SELECT * FROM {reader};").fetchall()]
     except Exception as e:
