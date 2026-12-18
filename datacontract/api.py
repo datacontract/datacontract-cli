@@ -12,7 +12,7 @@ from fastapi.security.api_key import APIKeyHeader
 from pydantic import BaseModel, Field, ValidationError
 
 from datacontract.config import Config, known_env_names
-from datacontract.config.variables import CONTRACT_VARIABLES_ENV, allowed_environment, resolve_server_variables
+from datacontract.config.variables import CONTRACT_VARIABLES_ENV, allowed_environment
 from datacontract.data_contract import DataContract, ExportFormat
 from datacontract.model.breaking import BreakingChangeEntry, Perspective
 from datacontract.model.changelog import ChangelogEntry
@@ -458,7 +458,8 @@ _SERVER_ONLY_OPTIONS = frozenset(
         "DATACONTRACT_DATABRICKS_PROFILE",
         "DATACONTRACT_ORACLE_CLIENT_DIR",
         "DATACONTRACT_DUCKDB_DATABASE",
-        # pyiceberg's catalog implementations read local files (sql), and its properties name Python classes to load
+        # An Iceberg catalog, its type and its properties name the files to read and the Python classes to load
+        "DATACONTRACT_ICEBERG_CATALOG_URL",
         "DATACONTRACT_ICEBERG_CATALOG_TYPE",
         "DATACONTRACT_ICEBERG_PROPERTIES",
     }
@@ -556,11 +557,6 @@ _ENVIRONMENT_CREDENTIAL_TARGETS: dict[str, tuple[str, str | None, tuple[str, ...
         "databricks_server_hostname",
         ("databricks_token", "databricks_client_secret", "databricks_profile"),
     ),
-    "iceberg": (
-        "catalogUrl",
-        "iceberg_catalog_url",
-        ("iceberg_credential", "iceberg_token", "iceberg_properties"),
-    ),
     # Kafka's broker host is always the contract's `server.host` (no environment
     # option pins it), so an environment-held SASL password can never be paired
     # with a posted contract safely -- host_field is None, so it is always rejected.
@@ -576,18 +572,18 @@ def _selected_server(body: str, server_name: str | None, config):
     A contract that does not resolve, or that names no such server, is reported
     by test() itself -- the guards below simply have nothing to check.
     """
-    from datacontract.engines.data_contract_test import get_server
+    from datacontract.engines.data_contract_test import resolve_server
     from datacontract.lint import resolve
     from datacontract.model.server import get_server_type
 
     try:
         data_contract = resolve.resolve_data_contract(data_contract_str=body, config=config)
-        server = get_server(data_contract, server_name)
-        if server is None:
-            return None
         # Guard the server type the test will connect to: references like ${VAR:-local} resolved, and
         # `custom` + customType or an ODCS synonym such as `postgresql` mapped to the type the CLI dispatches on.
-        server = resolve_server_variables(server, allowed_environment(_allowed_contract_variables()))
+        variables = allowed_environment(_allowed_contract_variables())
+        server = resolve_server(data_contract, server_name, config, Run.create_run(), variables)
+        if server is None:
+            return None
         return server.model_copy(update={"type": get_server_type(server)})
     except Exception:
         return None
@@ -648,6 +644,25 @@ def _reject_local_server_type(body: str, server_name: str | None, config) -> Non
             f"postgres, or snowflake — or start the API server with --allow-local-files if this deployment serves "
             f"its own files on purpose."
         ),
+    )
+
+
+def _reject_unpinned_iceberg_catalog(body: str, server_name: str | None, config) -> None:
+    """Keep a posted contract from choosing the Iceberg catalog.
+
+    The catalog answers with the locations of the data files, which may be on this server's disk,
+    and with the Python class that reads them. So only the operator's catalog is opened.
+    """
+    from datacontract.config import Config
+
+    resolved = Config.resolve(config)
+    server = _selected_server(body, server_name, resolved)
+    if server is None or server.type != "iceberg" or resolved.option_source("iceberg_catalog_url") == "env":
+        return
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="This server tests Iceberg tables only in the catalog set in its environment, not in one a posted "
+        "data contract names. Set DATACONTRACT_ICEBERG_CATALOG_URL on the server.",
     )
 
 
@@ -895,6 +910,7 @@ def test(
         _reject_unpinned_publish_url(publish_url)
         _reject_request_platform_host_with_environment_key(config)
         _reject_environment_credentials_to_untrusted_host(body, server, config)
+        _reject_unpinned_iceberg_catalog(body, server, config)
         _reject_local_server_type(body, server, config)
     return DataContract(
         data_contract_str=body,

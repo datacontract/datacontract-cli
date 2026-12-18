@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract test` refuses quality rule queries that write from within a `SELECT`, and DuckDB functions that run SQL given as text
 - `datacontract test` on MySQL no longer takes connection options from the host or database name of a contract
 - `datacontract api` refuses `s3`, `gcs` and `azure` servers whose `location` is not a URL of that storage, such as a local path (@SreeramaYeshwanthGowd)
-- `datacontract api` keeps Iceberg credentials held in the server's environment from catalogs a request chooses, and refuses headers that set the Iceberg catalog type or properties (@SreeramaYeshwanthGowd)
+- **breaking:** `datacontract api` tests `iceberg` servers only in the catalog set in `DATACONTRACT_ICEBERG_CATALOG_URL` on the server (@SreeramaYeshwanthGowd)
+- `datacontract api` keeps its credential and local file guards when a header replaces an unset variable of the contract
 - `datacontract api` confines quality rules on `iceberg` and `kafka` servers to the loaded data (@SreeramaYeshwanthGowd)
 - `datacontract api` accepts only Microsoft ODBC drivers for SQL Server from a contract or header
 - `datacontract api` refuses row filters that are not read-only

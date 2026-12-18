@@ -927,24 +927,66 @@ _ICEBERG_CONTRACT = _POSTGRES_CONTRACT.replace("type: postgres", "type: iceberg"
 
 
 @pytest.mark.parametrize(
-    "secret, value",
-    [
-        ("DATACONTRACT_ICEBERG_CREDENTIAL", "client:prod-secret"),
-        ("DATACONTRACT_ICEBERG_TOKEN", "prod-secret"),
-        ("DATACONTRACT_ICEBERG_PROPERTIES", '{"credential": "client:prod-secret"}'),
-    ],
+    "headers", [{}, {"datacontract-iceberg-token": "caller-secret"}, {"datacontract-iceberg-catalog": "main"}]
 )
-def test_guard_blocks_env_iceberg_secrets_to_contract_catalog(monkeypatch, secret, value):
-    monkeypatch.setenv(secret, value)
+def test_test_endpoint_refuses_an_iceberg_catalog_the_contract_chooses(monkeypatch, headers):
+    """A catalog names the files to read and the code to read them with, so it has to be the operator's."""
     monkeypatch.delenv("DATACONTRACT_ICEBERG_CATALOG_URL", raising=False)
 
-    with pytest.raises(HTTPException) as exc:
-        _reject_environment_credentials_to_untrusted_host(_ICEBERG_CONTRACT, "production", None)
-    assert secret in exc.value.detail
-    assert "DATACONTRACT_ICEBERG_CATALOG_URL" in exc.value.detail
+    response = client.post("/test", content=_ICEBERG_CONTRACT, headers={"Content-Type": "application/yaml", **headers})
 
+    assert response.status_code == 422
+    assert "DATACONTRACT_ICEBERG_CATALOG_URL" in response.json()["detail"]
+
+
+def test_test_endpoint_reads_the_iceberg_catalog_of_the_operator(monkeypatch):
+    pytest.importorskip("pyiceberg")
     monkeypatch.setenv("DATACONTRACT_ICEBERG_CATALOG_URL", "https://catalog.internal")
-    _reject_environment_credentials_to_untrusted_host(_ICEBERG_CONTRACT, "production", None)  # no raise
+    opened = []
+
+    def load_catalog(name, **properties):
+        opened.append(properties["uri"])
+        raise RuntimeError("no catalog in this test")
+
+    monkeypatch.setattr("pyiceberg.catalog.load_catalog", load_catalog)
+
+    response = client.post("/test", content=_ICEBERG_CONTRACT, headers={"Content-Type": "application/yaml"})
+
+    assert response.status_code == 200
+    assert opened == ["https://catalog.internal"]
+
+
+@pytest.mark.parametrize(
+    "server, headers, refused",
+    [
+        (
+            "type: postgres\n    host: attacker.example\n    port: 5432\n    database: ${NOT_SET}\n    schema: public",
+            {"datacontract-postgres-database": "analytics"},
+            "DATACONTRACT_POSTGRES_HOST",
+        ),
+        (
+            "type: iceberg\n    catalogUrl: https://attacker.example\n    catalog: ${NOT_SET}",
+            {"datacontract-iceberg-catalog": "main"},
+            "DATACONTRACT_ICEBERG_CATALOG_URL",
+        ),
+        (
+            "type: duckdb\n    database: /var/lib/app/secrets.duckdb\n    schema: ${NOT_SET}",
+            {"datacontract-duckdb-schema": "main"},
+            "Server type 'duckdb'",
+        ),
+    ],
+)
+def test_a_header_that_replaces_an_unset_variable_does_not_skip_the_guards(monkeypatch, server, headers, refused):
+    monkeypatch.setenv("DATACONTRACT_POSTGRES_PASSWORD", "prod-secret")
+    for name in ("NOT_SET", "DATACONTRACT_POSTGRES_HOST", "DATACONTRACT_ICEBERG_CATALOG_URL"):
+        monkeypatch.delenv(name, raising=False)
+    before, after = _POSTGRES_CONTRACT.split("    type: postgres\n")
+    contract = f"{before}    {server}\n{after[after.index('schema:' + chr(10)) :]}"
+
+    response = client.post("/test", content=contract, headers={"Content-Type": "application/yaml", **headers})
+
+    assert response.status_code == 422
+    assert refused in response.json()["detail"]
 
 
 def test_guard_blocks_env_sqlserver_token_file_without_pinned_host(monkeypatch):

@@ -68,8 +68,7 @@ def execute_data_contract_test(
         return
     if server_name is None and data_contract.servers is not None and len(data_contract.servers) > 0:
         server_name = data_contract.servers[0].server
-    server = resolve_server_overrides(get_server(data_contract, server_name), config, run)
-    server = normalize_server_format(_resolve_server_variables(server, variables))
+    server = resolve_server(data_contract, server_name, config, run, variables)
     try:
         # Leave unselected schemas untouched: their variables need not be set.
         runtime_schemas = [
@@ -338,6 +337,22 @@ def check_that_quality_ids_exist(
         ),
         engine="datacontract-cli",
     )
+
+
+def resolve_server(
+    data_contract: OpenDataContractStandard,
+    server_name: str | None,
+    config: Config,
+    run: Run,
+    variables: Mapping[str, str] | None,
+) -> Server | None:
+    """The server a run connects to: the contract's, with overrides and variables applied.
+
+    The API's guards judge this same server. Resolved in another order there, a contract could
+    fail in the guard and still run.
+    """
+    server = resolve_server_overrides(get_server(data_contract, server_name), config, run)
+    return normalize_server_format(_resolve_server_variables(server, variables))
 
 
 def _resolve_server_variables(server: Server | None, variables: Mapping[str, str] | None) -> Server | None:

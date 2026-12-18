@@ -664,8 +664,11 @@ def test_the_api_refuses_a_remote_server_type_with_a_local_path(server_type, dat
     assert "location" in response.json()["detail"]
 
 
-@pytest.mark.parametrize("header", ["datacontract-iceberg-properties", "datacontract-iceberg-catalog-type"])
-def test_a_caller_cannot_choose_the_code_an_iceberg_catalog_loads(header, data_file):
+@pytest.mark.parametrize(
+    "header",
+    ["datacontract-iceberg-properties", "datacontract-iceberg-catalog-type", "datacontract-iceberg-catalog-url"],
+)
+def test_a_caller_cannot_choose_the_iceberg_catalog(header, data_file):
     response = client.post(
         "/test", content=_contract(data_file), headers={"Content-Type": "application/yaml", header: "sql"}
     )
