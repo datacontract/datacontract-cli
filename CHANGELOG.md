@@ -13,6 +13,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract test --publish` includes skipped checks in the published test results (needs Entropy Data 2.1.0 or later)
 - `datacontract test` reports a check that did not run as an error (exit code 1) instead of a warning (#1877 @SreeramaYeshwanthGowd)
 
+### Security
+- `datacontract test` no longer runs SQL placed in the schema names, property names, types, file paths or encoding of a contract for JSON, CSV, Parquet and Delta files (@SreeramaYeshwanthGowd)
+- `datacontract test` refuses quality rule queries that write from within a `SELECT`, and DuckDB functions that run SQL given as text
+- `datacontract test` on MySQL no longer takes connection options from the host or database name of a contract
+- `datacontract api` refuses `s3`, `gcs` and `azure` servers whose `location` is not a URL of that storage, such as a local path (@SreeramaYeshwanthGowd)
+- **breaking:** `datacontract api` tests `iceberg` servers only in the catalog set in `DATACONTRACT_ICEBERG_CATALOG_URL` on the server (@SreeramaYeshwanthGowd)
+- `datacontract api` keeps its credential and local file guards when a header replaces an unset variable of the contract
+- `datacontract api` confines quality rules on `iceberg`, `kafka` and `duckdb` servers to their own data (@SreeramaYeshwanthGowd)
+- `datacontract api` accepts only Microsoft ODBC drivers for SQL Server from a contract or header
+- `datacontract api` refuses row filters that are not read-only
+- **breaking:** `datacontract api` refuses an `s3` server whose `endpointUrl` is not Amazon S3 or Google Cloud Storage, unless the server runs with `--allow-private-network`
+- **breaking:** `datacontract api` refuses `hana` servers while `DATACONTRACT_HANA_PASSWORD` is set on the server; send the credentials as request headers
+- `datacontract api` uses its SQL Server service principal, Azure CLI or Windows login only for the host set in `DATACONTRACT_SQLSERVER_HOST` on the server (@eugen-goebel)
+- `datacontract api` uses its AWS identity on Redshift only for the host set in `DATACONTRACT_REDSHIFT_HOST` on the server
+- `datacontract api` no longer sends its schema registry password to a registry named in a request header
+- `datacontract api` sends its Azure login only to Azure storage hosts
+- `datacontract api` no longer reads local files referenced with `$ref` in a Data Contract Specification contract
+- `datacontract api` refuses a `schema` URL on a private network address for `/lint`, unless the server runs with `--allow-private-network`
+- `datacontract test` no longer runs SQL placed in the table, schema or project names of a contract when it reads column types
+- `datacontract test` refuses BigQuery table function arguments that add a statement
+- `datacontract import csv` no longer runs SQL placed in the file name or column names
+- `datacontract export html` no longer links URLs that run code, such as `javascript:`
+
 ### Fixed
 - `datacontract test` reads CSV and Parquet columns whose names differ from the contract only in case, instead of passing every check on empty columns (#1875 @SreeramaYeshwanthGowd)
 - `datacontract test` on MySQL sends the columns, filters and aggregates of a check to MySQL instead of copying the whole table into DuckDB (#1602)

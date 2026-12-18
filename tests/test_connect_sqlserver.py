@@ -353,3 +353,32 @@ def test_login_timeout_is_passed_to_pyodbc(env, monkeypatch):
     _connect_sqlserver(ibis, _server(), Config.resolve(None))
 
     assert seen["timeout"] == 9
+
+
+@pytest.mark.parametrize("driver", ["/tmp/uploaded.so", "SQLite3", "ODBC Driver 18 for SQL Server;Server=other"])
+def test_an_untrusted_contract_cannot_choose_another_odbc_driver(env, driver):
+    """The driver manager loads the library the driver names, which may also be a path."""
+    env.setenv("DATACONTRACT_SQLSERVER_USERNAME", "sa")
+    env.setenv("DATACONTRACT_SQLSERVER_PASSWORD", "secret")
+    from_contract = _server(customProperties=[CustomProperty(property="driver", value=driver)])
+    from_request = Config.resolve({"DATACONTRACT_SQLSERVER_DRIVER": driver})
+
+    with pytest.raises(DataContractException, match="driver"):
+        _kwargs_with_config(from_contract, Config.resolve(None), untrusted_contract=True)
+    with pytest.raises(DataContractException, match="driver"):
+        _kwargs_with_config(_server(), from_request, untrusted_contract=True)
+
+    assert _kwargs_with_config(from_contract, Config.resolve(None))["driver"] == driver
+
+
+def test_an_untrusted_contract_uses_a_microsoft_driver_or_the_one_of_the_operator(env):
+    env.setenv("DATACONTRACT_SQLSERVER_USERNAME", "sa")
+    env.setenv("DATACONTRACT_SQLSERVER_PASSWORD", "secret")
+    microsoft = _server(customProperties=[CustomProperty(property="driver", value="ODBC Driver 17 for SQL Server")])
+
+    def driver(server):
+        return _kwargs_with_config(server, Config.resolve(None), untrusted_contract=True)["driver"]
+
+    assert driver(microsoft) == "ODBC Driver 17 for SQL Server"
+    env.setenv("DATACONTRACT_SQLSERVER_DRIVER", "FreeTDS")
+    assert driver(_server()) == "FreeTDS"

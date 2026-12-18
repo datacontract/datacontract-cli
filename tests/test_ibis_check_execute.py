@@ -1,5 +1,6 @@
 import ibis
 import pytest
+import sqlglot
 from open_data_contract_standard.model import CustomProperty, SchemaObject, Server
 
 from datacontract.engines.checks.check_spec import CheckSpec, Hop, MetricType
@@ -230,6 +231,19 @@ def test_table_function_call_without_a_value_asks_to_set_it():
 
     with pytest.raises(ValueError, match="start_ts"):
         _table_function_call(_SERVER, "fn", schema_object)
+
+
+@pytest.mark.parametrize("value", ["1); DROP TABLE t; SELECT (1", "1) UNION ALL (SELECT 1); DELETE FROM t WHERE (TRUE"])
+def test_table_function_call_refuses_an_argument_that_adds_a_statement(value):
+    with pytest.raises(ValueError, match="Table function 'fn'"):
+        _table_function_call(_SERVER, "fn", _function({"name": "n", "value": value}))
+
+
+def test_table_function_call_quotes_the_names():
+    server = Server(server="bigquery", type="bigquery", project="p`.x; DROP TABLE t; --", dataset="d")
+
+    call = _table_function_call(server, "fn", _function({"name": "n", "value": 1}))
+    assert len(sqlglot.parse(call, dialect="bigquery")) == 1
 
 
 def test_table_function_call_is_only_for_bigquery():

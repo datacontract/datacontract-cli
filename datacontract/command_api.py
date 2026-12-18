@@ -61,8 +61,8 @@ def api(
         bool | None,
         typer.Option(
             "--allow-private-network/--no-allow-private-network",
-            help="Let a posted data contract's API requests (servers[].type: api) reach private network addresses, "
-            "such as localhost or the cloud metadata endpoint. Off by default.",
+            help="Let a posted data contract's API requests (servers[].type: api), S3 endpoint and /lint schema URL "
+            "reach private network addresses, such as localhost or the cloud metadata endpoint. Off by default.",
         ),
     ] = None,
     debug: debug_option = None,

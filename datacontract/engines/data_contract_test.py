@@ -14,6 +14,7 @@ from datacontract.engines.checks.check_spec import MetricType
 from datacontract.engines.checks.create_checks import create_checks, to_schema_name
 from datacontract.engines.checks.custom_quality_check import CustomQualityChecks
 from datacontract.engines.checks.dimensions import default_dimension
+from datacontract.engines.checks.sql_guard import dialect_for_server_type, refusal_reason
 
 if typing.TYPE_CHECKING:
     from duckdb.duckdb import DuckDBPyConnection
@@ -30,12 +31,12 @@ from datacontract.engines.datacontract.check_that_datacontract_contains_valid_se
     check_that_datacontract_contains_valid_server_configuration,
 )
 from datacontract.engines.fastjsonschema.check_jsonschema import check_jsonschema
-from datacontract.engines.http_api import ApiSession, PrivateAddressRefused, PublicAddressAdapter, api_headers
+from datacontract.engines.http_api import ApiSession, api_headers, confine_to_public_addresses, private_address_refusal
 from datacontract.engines.ibis.ibis_check_execute import build_check_stubs, execute_ibis_checks, set_result
 from datacontract.lint.resolve import _SafeLoaderNoTimestamp
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import Check, ResultEnum, Run
-from datacontract.model.server import normalize_server_format, resolve_server_overrides
+from datacontract.model.server import get_server_type, normalize_server_format, resolve_server_overrides
 
 
 def execute_data_contract_test(
@@ -67,8 +68,7 @@ def execute_data_contract_test(
         return
     if server_name is None and data_contract.servers is not None and len(data_contract.servers) > 0:
         server_name = data_contract.servers[0].server
-    server = resolve_server_overrides(get_server(data_contract, server_name), config, run)
-    server = normalize_server_format(_resolve_server_variables(server, variables))
+    server = resolve_server(data_contract, server_name, config, run, variables)
     try:
         # Leave unselected schemas untouched: their variables need not be set.
         runtime_schemas = [
@@ -123,7 +123,7 @@ def execute_data_contract_test(
             public_addresses_only=untrusted_contract and not allow_private_network,
         )
 
-    model_filters = resolve_row_filters(data_contract, server, run, filter, filters, schema_name)
+    model_filters = resolve_row_filters(data_contract, server, run, filter, filters, schema_name, untrusted_contract)
     custom_quality_checks = CustomQualityChecks(config, untrusted_contract)
 
     if server.type == "hana":
@@ -216,6 +216,7 @@ def execute_data_contract_test(
             quality_ids=quality_ids,
             tags=tags,
             config=config,
+            untrusted_contract=untrusted_contract,
         )
     execute_ibis_checks(
         run,
@@ -239,6 +240,7 @@ def resolve_row_filters(
     filter: str | None,
     filters: dict[str, str] | None,
     schema_name: str = "all",
+    untrusted_contract: bool = False,
 ) -> dict[str, str] | None:
     """Normalize --filter/--filters into a mapping of physical model name to predicate.
 
@@ -282,6 +284,18 @@ def resolve_row_filters(
             f"Available schemas: {sorted(schema_by_name)}",
             engine="datacontract-cli",
         )
+    if untrusted_contract:
+        dialect = dialect_for_server_type(get_server_type(server))
+        for name, predicate in filters.items():
+            refusal = refusal_reason(f"SELECT * FROM filtered_rows WHERE {predicate}", dialect)
+            if refusal:
+                raise DataContractException(
+                    type="lint",
+                    name="Check row filter arguments",
+                    result=ResultEnum.failed,
+                    reason=f"The row filter of schema {name} is not applied. {refusal}",
+                    engine="datacontract-cli",
+                )
     run.filters = dict(filters)
     for name, predicate in filters.items():
         run.log_info(f"Applying row filter to schema {name}: {predicate}")
@@ -324,6 +338,22 @@ def check_that_quality_ids_exist(
         ),
         engine="datacontract-cli",
     )
+
+
+def resolve_server(
+    data_contract: OpenDataContractStandard,
+    server_name: str | None,
+    config: Config,
+    run: Run,
+    variables: Mapping[str, str] | None,
+) -> Server | None:
+    """The server a run connects to: the contract's, with overrides and variables applied.
+
+    The API's guards judge this same server. Resolved in another order there, a contract could
+    fail in the guard and still run.
+    """
+    server = resolve_server_overrides(get_server(data_contract, server_name), config, run)
+    return normalize_server_format(_resolve_server_variables(server, variables))
 
 
 def _resolve_server_variables(server: Server | None, variables: Mapping[str, str] | None) -> Server | None:
@@ -484,9 +514,7 @@ def process_api_response(
     atexit.register(tmp_dir.cleanup)
     with ApiSession() as session:
         if public_addresses_only:
-            session.trust_env = False
-            session.mount("http://", PublicAddressAdapter())
-            session.mount("https://", PublicAddressAdapter())
+            confine_to_public_addresses(session)
         for file_name, (method, url, params, body) in requests_by_file.items():
             content = _fetch_api_response(session, config, method, url, params, body)
             with open(f"{tmp_dir.name}/{file_name}.json", "w", encoding="utf-8") as f:
@@ -567,9 +595,7 @@ def _fetch_api_response(session: ApiSession, config: Config, method: str, url: s
         )
         response.raise_for_status()
     except requests.exceptions.RequestException as e:
-        # urllib3 wraps the refusal in its retry error
-        refusal = getattr(e.args[0], "reason", None) if e.args else None
-        error = refusal.message if isinstance(refusal, PrivateAddressRefused) else e
+        error = private_address_refusal(e) or e
         # the API's own explanation, such as which part of the body it rejected
         answer = f" {e.response.text[:500]}" if e.response is not None and e.response.text else ""
         raise DataContractException(

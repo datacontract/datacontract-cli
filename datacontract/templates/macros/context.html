@@ -36,7 +36,7 @@
             {% if constraint.authoritativeDefinitions is defined and constraint.authoritativeDefinitions %}
               {% for definition in constraint.authoritativeDefinitions %}
                 {% if definition.url is defined and definition.url %}
-                  <a class="ml-1 text-xs text-indigo-600 hover:underline" href="{{ definition.url }}" target="_blank" rel="noopener noreferrer" title="{{ definition.description if definition.description is defined and definition.description else '' }}">{{ definition.type if definition.type is defined and definition.type else 'link' }}</a>
+                  <a class="ml-1 text-xs text-indigo-600 hover:underline" href="{{ definition.url | link }}" target="_blank" rel="noopener noreferrer" title="{{ definition.description if definition.description is defined and definition.description else '' }}">{{ definition.type if definition.type is defined and definition.type else 'link' }}</a>
                 {% endif %}
               {% endfor %}
             {% endif %}

@@ -170,6 +170,7 @@ def resolve_data_contract_with_lint_info(
     config: "Config | None" = None,
     use_declared_api_version: bool = False,
     configured_host_only: bool = False,
+    public_schema_only: bool = False,
 ) -> tuple[OpenDataContractStandard, str | None, list[DataContractException]]:
     """Resolve a data contract and report the ODCS version it was validated against,
     along with the lint warnings that did not fail validation.
@@ -179,7 +180,8 @@ def resolve_data_contract_with_lint_info(
     custom schema, a DCS contract, or an already-parsed contract.
 
     With configured_host_only, authoritativeDefinitions are only fetched from the
-    configured Entropy Data host; any other host is refused.
+    configured Entropy Data host; any other host is refused. With public_schema_only, a
+    schema_location on a private network address is refused.
     """
     if data_contract_location is not None:
         return _resolve_data_contract_from_str(
@@ -191,6 +193,7 @@ def resolve_data_contract_with_lint_info(
             base_location=data_contract_location,
             use_declared_api_version=use_declared_api_version,
             configured_host_only=configured_host_only,
+            public_schema_only=public_schema_only,
         )
     elif data_contract_str is not None:
         return _resolve_data_contract_from_str(
@@ -201,6 +204,7 @@ def resolve_data_contract_with_lint_info(
             config,
             use_declared_api_version=use_declared_api_version,
             configured_host_only=configured_host_only,
+            public_schema_only=public_schema_only,
         )
     elif data_contract is not None:
         return convert_member_list_team(data_contract), None, []
@@ -774,6 +778,18 @@ def _definition_resolution_error(
     return DefinitionResolutionError(url=url, reason=reason, original_exception=original_exception)
 
 
+def _references_a_file(node) -> bool:
+    """Whether a DCS contract holds a `$ref` that its importer reads from disk, at any depth."""
+    if isinstance(node, list):
+        return any(_references_a_file(item) for item in node)
+    if not isinstance(node, dict):
+        return False
+    return any(
+        (key in ("$ref", "ref") and str(value).startswith("file:")) or _references_a_file(value)
+        for key, value in node.items()
+    )
+
+
 def _resolve_data_contract_from_str(
     data_contract_str,
     schema_location: str = None,
@@ -783,6 +799,7 @@ def _resolve_data_contract_from_str(
     base_location: str | None = None,
     use_declared_api_version: bool = False,
     configured_host_only: bool = False,
+    public_schema_only: bool = False,
 ) -> tuple[OpenDataContractStandard, str | None, list[DataContractException]]:
     yaml_dict = _to_yaml(data_contract_str, base_location)
 
@@ -828,6 +845,7 @@ def _resolve_data_contract_from_str(
                 custom_schema=custom_schema,
                 config=config,
                 configured_host_only=configured_host_only,
+                public_schema_only=public_schema_only,
             )
         except DataContractValidationErrors as e:
             errors.extend(e.errors)
@@ -857,6 +875,14 @@ def _resolve_data_contract_from_str(
     logger.warning(dcs_deprecation)
     from datacontract.imports.dcs_importer import convert_dcs_to_odcs, parse_dcs_from_dict
 
+    if configured_host_only and _references_a_file(yaml_dict):
+        raise DataContractException(
+            type="schema",
+            result=ResultEnum.failed,
+            name="Resolve $ref",
+            reason="A $ref to a local file is not read from a posted data contract.",
+            engine="datacontract-cli",
+        )
     dcs = parse_dcs_from_dict(yaml_dict)
     odcs = convert_dcs_to_odcs(dcs)
     if inline_references:
@@ -972,12 +998,15 @@ def _validate_json_schema(
     custom_schema: bool = False,
     config: "Config | None" = None,
     configured_host_only: bool = False,
+    public_schema_only: bool = False,
 ) -> list[DataContractException]:
     """Raise the schema violations, and return as warnings the fields the ODCS model drops."""
     logger.debug(f"Linting data contract with schema at {schema_location}")
     # An untrusted caller (the API server) names the schema URL, so the server's API key must not fetch it: the
     # validation errors would hand the caller pieces of whatever platform document that URL returns.
-    schema = fetch_schema(schema_location, config, send_api_key=not configured_host_only)
+    schema = fetch_schema(
+        schema_location, config, send_api_key=not configured_host_only, public_addresses_only=public_schema_only
+    )
     if not custom_schema:
         # unevaluatedProperties slows jsonschema down exponentially with nesting; _ignored_fields covers it.
         schema = json.loads(

@@ -8,6 +8,7 @@ from typing import Any, Dict
 import requests
 
 from datacontract.config import Config
+from datacontract.engines.http_api import confine_to_public_addresses, private_address_refusal
 from datacontract.integration.entropy_data import _get_api_key_or_none, is_platform_url
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import ResultEnum
@@ -18,7 +19,10 @@ logger = logging.getLogger(__name__)
 
 
 def fetch_schema(
-    location: str | Path = None, config: Config | None = None, send_api_key: bool = True
+    location: str | Path = None,
+    config: Config | None = None,
+    send_api_key: bool = True,
+    public_addresses_only: bool = False,
 ) -> Dict[str, Any]:
     """
     Fetch and return a JSON schema from a given location.
@@ -30,6 +34,7 @@ def fetch_schema(
         location: The URL or file path of the schema.
         config: The configuration that holds the Entropy Data API key and host.
         send_api_key: Whether a URL on the Entropy Data host is fetched with the API key.
+        public_addresses_only: Whether a URL on a private network address is refused.
 
     Returns:
         The JSON schema as a dictionary.
@@ -58,7 +63,22 @@ def fetch_schema(
             api_key = _get_api_key_or_none(config) if on_platform else None
             headers = {} if api_key is None else {"x-api-key": api_key}
             # Not following redirects keeps the API key from travelling to another host.
-            response = requests.get(location_str, headers=headers, allow_redirects=api_key is None)
+            with requests.Session() as session:
+                if public_addresses_only:
+                    confine_to_public_addresses(session)
+                try:
+                    response = session.get(location_str, headers=headers, allow_redirects=api_key is None)
+                except requests.ConnectionError as e:
+                    refusal = private_address_refusal(e)
+                    if refusal is None:
+                        raise
+                    raise DataContractException(
+                        type="lint",
+                        name=f"Reading schema from {location_str}",
+                        reason=refusal,
+                        engine="datacontract-cli",
+                        result=ResultEnum.error,
+                    )
             # An error body is JSON, too, and as a schema it would accept every data contract.
             if response.status_code != 200:
                 reason = f"Cannot read the JSON schema from {location_str}. Response status is {response.status_code}."

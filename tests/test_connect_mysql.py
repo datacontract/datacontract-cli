@@ -1,7 +1,7 @@
 """Unit tests for how connect_ibis attaches MySQL through DuckDB.
 
-These do not hit MySQL: most patch ``duckdb.connect`` and assert the ATTACH
-connection string; the failed-attach test points the real extension at a closed port.
+These do not hit MySQL: some patch ``duckdb.connect`` and assert the connection
+parameters; the failed-attach tests point the real extension at a closed port.
 """
 
 import os
@@ -23,7 +23,7 @@ from datacontract.model.run import Run
 
 @pytest.fixture
 def env(monkeypatch):
-    """The tests assert the exact connection string, so start from a clean slate."""
+    """The tests assert the exact connection parameters, so start from a clean slate."""
     for name in list(os.environ):
         if name.startswith("DATACONTRACT_MYSQL_"):
             monkeypatch.delenv(name, raising=False)
@@ -51,7 +51,7 @@ def captured_statements(monkeypatch):
 
     class FakeConnection:
         def execute(self, sql, parameters=None):
-            statements.append(sql)
+            statements.append((sql, parameters))
 
     monkeypatch.setattr(duckdb, "connect", lambda: FakeConnection())
     monkeypatch.setattr(
@@ -70,17 +70,14 @@ def _connect():
     return connect_ibis(Run.create_run(), data_contract=data_contract, server=_server())
 
 
-def _attach_statement(statements):
-    return next(sql for sql in statements if sql.startswith("ATTACH"))
+def _connection_parameters(statements):
+    return next(parameters for sql, parameters in statements if "SECRET" in sql and parameters)
 
 
 def test_server_details_come_from_the_contract_by_default(env, captured_statements):
     _connect()
 
-    attach = _attach_statement(captured_statements)
-    assert "host=contract-host" in attach
-    assert "port=3307" in attach
-    assert "database=contract_db" in attach
+    assert _connection_parameters(captured_statements) == ["contract-host", 3307, "reader", "secret", "contract_db"]
 
 
 def test_env_variables_override_the_contract_server_details(env, captured_statements):
@@ -90,10 +87,20 @@ def test_env_variables_override_the_contract_server_details(env, captured_statem
 
     _connect()
 
-    attach = _attach_statement(captured_statements)
-    assert "host=env-host" in attach
-    assert "port=3308" in attach
-    assert "database=env_db" in attach
+    assert _connection_parameters(captured_statements) == ["env-host", 3308, "reader", "secret", "env_db"]
+
+
+@pytest.mark.parametrize("database", ["shop host=other-host", "shop ssl_mode=disabled", "shop unknown_option=1"])
+def test_a_database_name_cannot_add_connection_options(env, database):
+    env.setenv("DATACONTRACT_MYSQL_HOST", "127.0.0.1")
+    env.setenv("DATACONTRACT_MYSQL_PORT", "1")
+    env.setenv("DATACONTRACT_MYSQL_DATABASE", database)
+
+    # it gets as far as connecting to the closed port, where an option would be refused or applied before
+    with pytest.raises(duckdb.Error, match="connect to server on '127.0.0.1'") as exc_info:
+        _connect()
+
+    assert "ssl_mode" not in str(exc_info.value)
 
 
 def test_a_failed_attach_does_not_show_the_password(env):

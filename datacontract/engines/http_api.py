@@ -94,3 +94,16 @@ class PublicAddressAdapter(HTTPAdapter):
             "http": _PublicHTTPConnectionPool,
             "https": _PublicHTTPSConnectionPool,
         }
+
+
+def confine_to_public_addresses(session: requests.Session) -> None:
+    session.trust_env = False
+    session.mount("http://", PublicAddressAdapter())
+    session.mount("https://", PublicAddressAdapter())
+
+
+def private_address_refusal(error: requests.RequestException) -> str | None:
+    """The message of the refusal to connect to a private address, if that is what the request failed with."""
+    # urllib3 wraps the refusal in its retry error
+    refusal = getattr(error.args[0], "reason", None) if error.args else None
+    return refusal.message if isinstance(refusal, PrivateAddressRefused) else None

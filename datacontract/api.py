@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import secrets
 from importlib import metadata
 from typing import Annotated, Optional
@@ -12,7 +13,7 @@ from fastapi.security.api_key import APIKeyHeader
 from pydantic import BaseModel, Field, ValidationError
 
 from datacontract.config import Config, known_env_names
-from datacontract.config.variables import CONTRACT_VARIABLES_ENV, allowed_environment, resolve_server_variables
+from datacontract.config.variables import CONTRACT_VARIABLES_ENV, allowed_environment
 from datacontract.data_contract import DataContract, ExportFormat
 from datacontract.model.breaking import BreakingChangeEntry, Perspective
 from datacontract.model.changelog import ChangelogEntry
@@ -256,10 +257,12 @@ A posted contract carries SQL and names the hosts to connect to, so the server t
 untrusted input: a `quality.type: sql` rule must be a read-only query, a credential held in the
 server's environment is never sent to a host the contract names, a `publish_url` may only point at
 the Entropy Data platform or the host configured via `ENTROPY_DATA_HOST`, and `servers[].type: local`
-is refused so a caller cannot read the server's own files, and an `api` server's requests may not
-reach a private network address. Set `DATACONTRACT_CLI_API_ALLOW_LOCAL_FILES=true` if the deployment
+is refused so a caller cannot read the server's own files, an `api` server's requests may not
+reach a private network address, and an `s3` server's `endpointUrl` must be Amazon S3 or Google Cloud
+Storage. Set `DATACONTRACT_CLI_API_ALLOW_LOCAL_FILES=true` if the deployment
 serves its own files on purpose; the contract is then still confined to the paths it declares. Set
-`DATACONTRACT_CLI_API_ALLOW_PRIVATE_NETWORK=true` to test APIs in the server's own network.
+`DATACONTRACT_CLI_API_ALLOW_PRIVATE_NETWORK=true` to test APIs or S3-compatible storage in the
+server's own network.
 
 ## Connecting to data sources
 
@@ -470,8 +473,9 @@ AUTHENTICATION_RESPONSES: dict[int | str, dict] = {
 
 _CONFIG_HEADER_PREFIX = "datacontract-"
 
-# Options naming a file or folder on the server's disk, or the server's own workload identity: the operator's
-# to choose, never the caller's, or a caller could have the server log in as the operator to a host of their choosing.
+# Options naming a file or folder on the server's disk, the server's own workload identity, or the code that
+# connects: the operator's to choose, never the caller's, or a caller could have the server log in as the operator
+# to a host of their choosing.
 _SERVER_ONLY_OPTIONS = frozenset(
     {
         "DATACONTRACT_CUSTOM_QUALITY_CHECKS",
@@ -484,6 +488,10 @@ _SERVER_ONLY_OPTIONS = frozenset(
         "DATACONTRACT_DATABRICKS_PROFILE",
         "DATACONTRACT_ORACLE_CLIENT_DIR",
         "DATACONTRACT_DUCKDB_DATABASE",
+        # An Iceberg catalog, its type and its properties name the files to read and the Python classes to load
+        "DATACONTRACT_ICEBERG_CATALOG_URL",
+        "DATACONTRACT_ICEBERG_CATALOG_TYPE",
+        "DATACONTRACT_ICEBERG_PROPERTIES",
     }
 )
 
@@ -559,8 +567,12 @@ _ENVIRONMENT_CREDENTIAL_TARGETS: dict[str, tuple[str, str | None, tuple[str, ...
     "hive": ("host", "hive_host", ("hive_password",)),
     "dremio": ("host", "dremio_host", ("dremio_password", "dremio_token")),
     "redshift": ("host", "redshift_host", ("redshift_password",)),
-    "sqlserver": ("host", "sqlserver_host", ("sqlserver_password", "sqlserver_token_file_path")),
-    "mssql": ("host", "sqlserver_host", ("sqlserver_password", "sqlserver_token_file_path")),
+    "sqlserver": (
+        "host",
+        "sqlserver_host",
+        ("sqlserver_password", "sqlserver_client_secret", "sqlserver_token_file_path"),
+    ),
+    "mssql": ("host", "sqlserver_host", ("sqlserver_password", "sqlserver_client_secret", "sqlserver_token_file_path")),
     "snowflake": (
         "account",
         "snowflake_account",
@@ -583,9 +595,38 @@ _ENVIRONMENT_CREDENTIAL_TARGETS: dict[str, tuple[str, str | None, tuple[str, ...
     # option pins it), so an environment-held SASL password can never be paired
     # with a posted contract safely -- host_field is None, so it is always rejected.
     "kafka": ("broker host", None, ("kafka_sasl_password",)),
-    # Nothing pins an API server's location either.
+    # Nothing pins an API server's location or a HANA host either.
     "api": ("location", None, ("api_header_authorization", "api_header_x_api_key")),
+    "hana": ("host", None, ("hana_password",)),
 }
+
+
+def _own_identity(server_type: str, config) -> tuple[str, tuple[str, ...]] | None:
+    """The login of this server itself that a test would use, for which no option holds a secret, and the
+    Config fields that select that login or whom it logs in as. None when the test brings a credential."""
+    if server_type in ("sqlserver", "mssql"):
+        from datacontract.engines.ibis.connections.connect import sqlserver_authentication
+
+        mode = sqlserver_authentication(config)
+        if mode in ("cli", "windows"):
+            return f"its own {mode} login", ("sqlserver_authentication", "sqlserver_trusted_connection")
+    if server_type == "redshift":
+        mode = (config.get_redshift_authentication() or "").strip().lower()
+        own_keys = all(
+            config.option_source(field) == "request" for field in ("s3_access_key_id", "s3_secret_access_key")
+        )
+        # Without a mode, a missing password selects IAM
+        if not own_keys and (mode == "iam" or not mode and not config.get_redshift_password()):
+            return "its AWS identity", (
+                "redshift_authentication",
+                "redshift_cluster_identifier",
+                "redshift_workgroup",
+                "redshift_username",
+                "redshift_db_user",
+                "redshift_db_groups",
+                "redshift_auto_create",
+            )
+    return None
 
 
 def _selected_server(body: str, server_name: str | None, config):
@@ -594,18 +635,18 @@ def _selected_server(body: str, server_name: str | None, config):
     A contract that does not resolve, or that names no such server, is reported
     by test() itself -- the guards below simply have nothing to check.
     """
-    from datacontract.engines.data_contract_test import get_server
+    from datacontract.engines.data_contract_test import resolve_server
     from datacontract.lint import resolve
     from datacontract.model.server import get_server_type
 
     try:
         data_contract = resolve.resolve_data_contract(data_contract_str=body, config=config)
-        server = get_server(data_contract, server_name)
-        if server is None:
-            return None
         # Guard the server type the test will connect to: references like ${VAR:-local} resolved, and
         # `custom` + customType or an ODCS synonym such as `postgresql` mapped to the type the CLI dispatches on.
-        server = resolve_server_variables(server, allowed_environment(_allowed_contract_variables()))
+        variables = allowed_environment(_allowed_contract_variables())
+        server = resolve_server(data_contract, server_name, config, Run.create_run(), variables)
+        if server is None:
+            return None
         return server.model_copy(update={"type": get_server_type(server)})
     except Exception:
         return None
@@ -636,7 +677,7 @@ def _local_files_allowed() -> bool:
 
 
 def _private_network_allowed() -> bool:
-    """Whether the operator lets a posted contract's API requests reach private network addresses."""
+    """Whether the operator lets a posted contract reach private network addresses."""
     return (os.getenv(ALLOW_PRIVATE_NETWORK_ENV) or "").strip().lower() in _TRUTHY
 
 
@@ -648,11 +689,15 @@ def _reject_local_server_type(body: str, server_name: str | None, config) -> Non
     name -- and the result would tell them what is in it.
     """
     from datacontract.config import Config
+    from datacontract.engines.ibis.connections.duckdb_connection import check_remote_location
 
     if _local_files_allowed():
         return
     server = _selected_server(body, server_name, Config.resolve(config))
-    if server is None or server.type not in _LOCAL_SERVER_TYPES:
+    if server is None:
+        return
+    check_remote_location(server)
+    if server.type not in _LOCAL_SERVER_TYPES:
         return
     raise HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -662,6 +707,54 @@ def _reject_local_server_type(body: str, server_name: str | None, config) -> Non
             f"postgres, or snowflake — or start the API server with --allow-local-files if this deployment serves "
             f"its own files on purpose."
         ),
+    )
+
+
+# The S3 endpoints that neither are on the private network nor redirect there. Website endpoints can redirect.
+_PUBLIC_S3_ENDPOINT = re.compile(
+    r"(https?://)?(s3([.-](dualstack|fips|accelerate|[a-z]{2}(-[a-z]+)+-\d))*\.amazonaws\.com(\.cn)?"
+    r"|storage\.googleapis\.com)/?",
+    re.IGNORECASE,
+)
+
+
+def _reject_private_network_endpoint(body: str, server_name: str | None, config) -> None:
+    """Keep a posted contract from reading HTTP services in the server's own network as if they were S3.
+
+    An address check is not enough: duckdb follows redirects, so a public endpoint can lead to a private address.
+    """
+    from datacontract.config import Config
+
+    if _private_network_allowed():
+        return
+    server = _selected_server(body, server_name, Config.resolve(config))
+    if server is None or server.type != "s3" or not server.endpointUrl:
+        return
+    if _PUBLIC_S3_ENDPOINT.fullmatch(server.endpointUrl):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="The endpointUrl of the s3 server is neither Amazon S3 nor Google Cloud Storage, so it may lead into the "
+        "network of the server running this API. Start the API server with --allow-private-network to allow it.",
+    )
+
+
+def _reject_unpinned_iceberg_catalog(body: str, server_name: str | None, config) -> None:
+    """Keep a posted contract from choosing the Iceberg catalog.
+
+    The catalog answers with the locations of the data files, which may be on this server's disk,
+    and with the Python class that reads them. So only the operator's catalog is opened.
+    """
+    from datacontract.config import Config
+
+    resolved = Config.resolve(config)
+    server = _selected_server(body, server_name, resolved)
+    if server is None or server.type != "iceberg" or resolved.option_source("iceberg_catalog_url") == "env":
+        return
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="This server tests Iceberg tables only in the catalog set in its environment, not in one a posted "
+        "data contract names. Set DATACONTRACT_ICEBERG_CATALOG_URL on the server.",
     )
 
 
@@ -689,25 +782,37 @@ def _reject_environment_credentials_to_untrusted_host(body: str, server_name: st
     if guard is None:
         return
     target_attr, host_field, secret_fields = guard
-    if not any(resolved.option_source(field) == "env" for field in secret_fields):
-        return  # no environment-held secret for this server type; nothing to protect
     held = [
         env_name(field, Config.model_fields[field]) for field in secret_fields if resolved.option_source(field) == "env"
     ]
-    if host_field is not None and resolved.option_source(host_field) == "env":
-        # Snowflake's host and port override the address the pinned account resolves to.
-        redirects = [
-            env_name(field, Config.model_fields[field])
-            for field in ("snowflake_host", "snowflake_port")
-            if server.type == "snowflake" and resolved.option_source(field) == "request"
-        ]
-        if not redirects:
-            return  # the operator pinned the target host; the contract's host is ignored
+    # Snowflake's host and port override the address the pinned account resolves to.
+    pinned_fields = ("snowflake_host", "snowflake_port") if server.type == "snowflake" else ()
+    if identity := _own_identity(server.type, resolved):
+        label, pinned_fields = identity
+        held.append(label)
+    if (
+        server.type == "kafka"
+        and resolved.option_source("kafka_schema_registry_password") == "env"
+        and resolved.option_source("kafka_schema_registry_url") == "request"
+    ):
+        held.append("DATACONTRACT_KAFKA_SCHEMA_REGISTRY_PASSWORD")
+        pinned_fields = ("kafka_schema_registry_url",)
+    if not held:
+        return  # this server adds no credential of its own; nothing to protect
+    overrides = [
+        env_name(field, Config.model_fields[field])
+        for field in pinned_fields
+        if resolved.option_source(field) == "request"
+    ]
+    host_is_pinned = host_field is not None and resolved.option_source(host_field) == "env"
+    if overrides and (host_is_pinned or server.type == "kafka"):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"{', '.join(redirects)} cannot be set per request while the API server uses its own Snowflake "
+            detail=f"{', '.join(overrides)} cannot be set per request while the API server uses its own {server.type} "
             f"credential ({', '.join(held)}). Remove it, or send all credentials with the request.",
         )
+    if host_is_pinned:
+        return  # the operator pinned the target host; the contract's host is ignored
     if host_field is not None:
         env_var = env_name(host_field, Config.model_fields[host_field])
         detail = (
@@ -886,6 +991,8 @@ def test(
         _reject_unpinned_publish_url(publish_url)
         _reject_request_platform_host_with_environment_key(config)
         _reject_environment_credentials_to_untrusted_host(body, server, config)
+        _reject_unpinned_iceberg_catalog(body, server, config)
+        _reject_private_network_endpoint(body, server, config)
         _reject_local_server_type(body, server, config)
     return DataContract(
         data_contract_str=body,
@@ -957,11 +1064,15 @@ def lint(
         Query(description="Report all JSON Schema validation errors instead of only the first one."),
     ] = False,
 ) -> LintResponse:
+    from datacontract.integration.entropy_data import is_platform_url
+
     data_contract = DataContract(
         data_contract_str=body,
         schema_location=_require_schema_url(schema),
         all_errors=all_errors,
         untrusted_contract=True,
+        # the operator's own platform may well be in the private network
+        allow_private_network=_private_network_allowed() or (schema is not None and is_platform_url(schema, None)),
     )
     lint_result = data_contract.lint()
     return LintResponse(result=lint_result.result, checks=lint_result.checks)
