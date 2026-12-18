@@ -2,6 +2,8 @@ import importlib.resources as resources
 import json
 import logging
 import re
+import subprocess
+import sys
 import time
 import typing
 from pathlib import Path
@@ -993,6 +995,20 @@ def _ignored_fields(value, model: type[BaseModel], path: str) -> list[tuple[str,
     return ignored
 
 
+_UNTRUSTED_SCHEMA_SECONDS = 5
+
+_VALIDATE_AND_DISCARD = """
+import json, sys
+from jsonschema import validators
+from referencing import Registry
+schema, document = json.load(sys.stdin)
+validator_cls = validators.validator_for(schema)
+validator_cls.check_schema(schema)
+for _ in validator_cls(schema=schema, registry=Registry()).iter_errors(document):
+    pass
+"""
+
+
 def _validate_json_schema(
     yaml_str,
     schema_location: str | Path = None,
@@ -1009,6 +1025,27 @@ def _validate_json_schema(
     schema = fetch_schema(
         schema_location, config, send_api_key=not configured_host_only, public_addresses_only=public_schema_only
     )
+    if custom_schema and configured_host_only:
+        # The caller wrote this schema, and a regex or a chain of references in it can run for hours while holding
+        # the interpreter lock. A thread cannot be stopped, so a process that can be killed validates first; only a
+        # schema that finishes there is validated again here for its errors.
+        try:
+            subprocess.run(
+                [sys.executable, "-c", _VALIDATE_AND_DISCARD],
+                input=json.dumps([schema, yaml_str], default=str),
+                text=True,
+                capture_output=True,
+                timeout=_UNTRUSTED_SCHEMA_SECONDS,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise DataContractException(
+                type="lint",
+                name="Check that data contract YAML is valid",
+                reason=f"The schema did not finish validating the data contract in {_UNTRUSTED_SCHEMA_SECONDS} seconds.",
+                engine="datacontract-cli",
+                result=ResultEnum.error,
+                original_exception=e,
+            ) from e
     if not custom_schema:
         # unevaluatedProperties slows jsonschema down exponentially with nesting; _ignored_fields covers it.
         schema = json.loads(

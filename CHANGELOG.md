@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - JSON Schema validation no longer retrieves nested external `$ref` URLs or files
+- `datacontract api` stops a `schema` of `POST /lint` that takes longer than 5 seconds to validate the contract
 - `datacontract test` no longer runs SQL placed in the schema names, property names, types, file paths or encoding of a contract for JSON, CSV, Parquet and Delta files (@SreeramaYeshwanthGowd)
 - `datacontract test` refuses quality rule queries that write from within a `SELECT`, and DuckDB functions that run SQL given as text
 - `datacontract test` on MySQL no longer takes connection options from the host or database name of a contract

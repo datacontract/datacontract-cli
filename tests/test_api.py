@@ -496,6 +496,49 @@ def test_an_http_url_is_still_accepted():
     assert response.status_code == 200
 
 
+_SLOW_PATTERN = {"properties": {"name": {"pattern": "^(a+)+$"}}}
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        _SLOW_PATTERN,
+        {
+            "$ref": "#/nested/schema",
+            "nested": {"schema": {"$schema": "http://json-schema.org/draft-07/schema#", **_SLOW_PATTERN}},
+        },
+        {
+            "$ref": "#/$defs/a0",
+            "$defs": {**{f"a{i}": {"allOf": [{"$ref": f"#/$defs/a{i + 1}"}] * 2} for i in range(40)}, "a40": {}},
+        },
+    ],
+    ids=["regex", "regex under another dialect", "references that multiply"],
+)
+@responses.activate
+def test_lint_stops_a_schema_that_does_not_finish(schema, monkeypatch):
+    monkeypatch.setattr("datacontract.lint.resolve._UNTRUSTED_SCHEMA_SECONDS", 1)
+    responses.get("https://example.com/schema.json", json=schema)
+    with open("fixtures/lint/valid.odcs.yaml") as f:
+        contract = f.read().replace('name: "Valid ODCS data contract"', f'name: "{"a" * 60}!"')
+    assert "a" * 60 in contract
+
+    response = client.post("/lint", params={"schema": "https://example.com/schema.json"}, json=contract)
+
+    assert response.status_code == 200
+    assert response.json()["result"] == "error"
+    assert "did not finish validating the data contract in 1 seconds" in response.text
+
+
+@responses.activate
+def test_lint_still_checks_the_patterns_of_a_schema_url():
+    responses.get("https://example.com/schema.json", json={"properties": {"id": {"pattern": "^other_"}}})
+    with open("fixtures/lint/valid.odcs.yaml") as f:
+        response = client.post("/lint", params={"schema": "https://example.com/schema.json"}, json=f.read())
+
+    assert response.json()["result"] == "failed"
+    assert "does not match '^other_'" in response.text
+
+
 @responses.activate
 def test_the_server_api_key_does_not_fetch_a_schema_url(monkeypatch):
     """The caller names the URL; its validation errors would reveal what the platform returns for the server's key."""
