@@ -1,9 +1,15 @@
 import logging
 
+import pytest
+import sqlglot
+from open_data_contract_standard.model import CustomProperty, SchemaObject, SchemaProperty
+from sqlglot import exp
 from typer.testing import CliRunner
 
 from datacontract.cli import app
 from datacontract.data_contract import DataContract
+from datacontract.export.sql_identifier import sqlglot_dialect
+from datacontract.export.sql_exporter import _to_sql_table, _to_sql_table_valued_function, _to_sql_view
 
 # logging.basicConfig(level=logging.DEBUG, force=True)
 
@@ -471,3 +477,123 @@ def test_to_sql_ddl_table_valued_function_warns_to_replace_the_todo(caplog):
         DataContract(data_contract_str=TABLE_VALUED_FUNCTION_CONTRACT).export("sql", sql_server_type="bigquery")
 
     assert "Please replace the TODO in the exported SQL" in caplog.text
+
+
+SQL_EXPORT_DIALECTS = [
+    "snowflake",
+    "postgres",
+    "mysql",
+    "databricks",
+    "sqlserver",
+    "bigquery",
+    "trino",
+    "oracle",
+    "clickhouse",
+]
+
+
+def _parse_export(sql: str, server_type: str) -> list[exp.Expression]:
+    return sqlglot.parse(sql, dialect=sqlglot_dialect(server_type))
+
+
+def _identifiers(statements: list[exp.Expression]) -> set[str]:
+    return {identifier.this for statement in statements for identifier in statement.find_all(exp.Identifier)}
+
+
+@pytest.mark.parametrize("server_type", SQL_EXPORT_DIALECTS)
+def test_to_sql_ddl_contains_untrusted_names_in_identifiers(server_type):
+    table_name = 'orders"`]\n); DROP TABLE audit; --'
+    column_name = 'value"`]\n integer); DROP TABLE audit; --'
+    model = SchemaObject(
+        name=table_name,
+        properties=[
+            SchemaProperty(
+                name=column_name,
+                logicalType="string",
+                primaryKey=True,
+                primaryKeyPosition=1,
+            ),
+            SchemaProperty(name="tenant_id", logicalType="string", primaryKey=True, primaryKeyPosition=2),
+        ],
+    )
+
+    statements = _parse_export(_to_sql_table(table_name, model, server_type), server_type)
+
+    assert len(statements) == 1
+    assert all(statement.find(exp.Drop) is None for statement in statements)
+    assert {table_name, column_name} <= _identifiers(statements)
+
+
+def test_to_sql_view_contains_untrusted_source_in_identifier():
+    source_name = 'orders"`]\n; DROP TABLE audit; --'
+    model = SchemaObject(
+        name="orders_view",
+        physicalType="view",
+        properties=[
+            SchemaProperty(
+                name="order_id",
+                logicalType="string",
+                transformSourceObjects=[f"bronze.{source_name}.order_id"],
+            )
+        ],
+    )
+
+    statements = _parse_export(_to_sql_view(model.name, model, "postgres"), "postgres")
+
+    assert len(statements) == 1
+    assert statements[0].find(exp.Drop) is None
+    assert source_name in _identifiers(statements)
+
+
+@pytest.mark.parametrize("server_type", ["databricks", "bigquery", "clickhouse"])
+def test_to_sql_ddl_contains_nested_names_in_identifiers(server_type):
+    nested_name = 'nested"`]\n; DROP TABLE audit; --'
+    model = SchemaObject(
+        name="events",
+        properties=[
+            SchemaProperty(
+                name="payload",
+                logicalType="object",
+                properties=[SchemaProperty(name=nested_name, logicalType="string")],
+            )
+        ],
+    )
+
+    statements = _parse_export(_to_sql_table(model.name, model, server_type), server_type)
+
+    assert len(statements) == 1
+    assert statements[0].find(exp.Drop) is None
+    assert nested_name in _identifiers(statements)
+
+
+def test_to_sql_table_function_contains_untrusted_names_in_identifiers():
+    function_name = 'orders"`]\n; DROP TABLE audit; --'
+    argument_name = 'start"`]\n); DROP TABLE audit; --'
+    column_name = 'result"`]\n>; DROP TABLE audit; --'
+    model = SchemaObject(
+        name=function_name,
+        physicalType="table_valued_function",
+        customProperties=[
+            CustomProperty(property="arguments", value=[{"name": argument_name, "physicalType": "TIMESTAMP"}])
+        ],
+        properties=[SchemaProperty(name=column_name, logicalType="string")],
+    )
+    sql = _to_sql_table_valued_function(function_name, model, "bigquery").replace(
+        "<TODO: function body>", "SELECT 'value' AS result"
+    )
+
+    statements = _parse_export(sql, "bigquery")
+
+    assert len(statements) == 1
+    assert statements[0].find(exp.Drop) is None
+    assert {function_name, argument_name, column_name} <= _identifiers(statements)
+
+
+def test_unexported_table_function_name_stays_in_comment():
+    model = SchemaObject(name="orders", physicalType="table_valued_function")
+
+    sql = _to_sql_table_valued_function("orders\nDROP TABLE audit;", model, "postgres")
+
+    assert sql.splitlines() == [
+        "-- orders DROP TABLE audit; is a BigQuery table function and is not exported for postgres"
+    ]
