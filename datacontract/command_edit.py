@@ -254,9 +254,10 @@ def create_app(
     from contextlib import asynccontextmanager
 
     import requests
-    from fastapi import FastAPI, HTTPException, Request, Response, status
+    from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
     from fastapi.responses import HTMLResponse, PlainTextResponse
 
+    from datacontract.api import API_KEY_ENV, check_api_key
     from datacontract.api import test as api_test
 
     filename = file_path.name
@@ -346,7 +347,13 @@ def create_app(
 
     # The editor's "Run test" posts the contract YAML to <origin>/test,
     # so this server doubles as the test runner by reusing the API endpoint.
-    edit_app.post("/test", response_model_exclude_none=True, response_model_exclude_unset=True)(api_test)
+    # Unlike the API, it needs no key, because it serves the local user, but it honors one that is set.
+    edit_app.post(
+        "/test",
+        response_model_exclude_none=True,
+        response_model_exclude_unset=True,
+        dependencies=[Depends(check_api_key)] if os.getenv(API_KEY_ENV) else [],
+    )(api_test)
 
     return edit_app
 

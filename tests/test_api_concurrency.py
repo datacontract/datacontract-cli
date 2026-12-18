@@ -13,8 +13,10 @@ import pytest
 import requests
 import uvicorn
 
-from datacontract.api import app
+from datacontract.api import API_KEY_ENV, app
 from datacontract.data_contract import DataContract
+
+API_KEY_HEADER = {"x-api-key": "test-api-key"}
 
 LINT_CONTRACT = """apiVersion: v3.2.0
 kind: DataContract
@@ -43,6 +45,11 @@ servers:
     database: postgres
     schema: public
 """
+
+
+@pytest.fixture(autouse=True)
+def _api_key(monkeypatch):
+    monkeypatch.setenv(API_KEY_ENV, API_KEY_HEADER["x-api-key"])
 
 
 @pytest.fixture(scope="module")
@@ -119,11 +126,11 @@ def _wait_until(condition, timeout=10):
 def test_a_blocked_test_does_not_block_other_requests(api_url, blocking_test):
     release, state = blocking_test
     with ThreadPoolExecutor() as pool:
-        pending = pool.submit(requests.post, f"{api_url}/test", data=LINT_CONTRACT, timeout=60)
+        pending = pool.submit(requests.post, f"{api_url}/test", data=LINT_CONTRACT, headers=API_KEY_HEADER, timeout=60)
         assert _wait_until(lambda: state["running"] == 1)
 
         started = time.monotonic()
-        lint = requests.post(f"{api_url}/lint", data=LINT_CONTRACT, timeout=10)
+        lint = requests.post(f"{api_url}/lint", data=LINT_CONTRACT, headers=API_KEY_HEADER, timeout=10)
         docs = requests.get(f"{api_url}/openapi.json", timeout=10)
 
         assert lint.status_code == 200
@@ -138,7 +145,10 @@ def test_a_blocked_test_does_not_block_other_requests(api_url, blocking_test):
 def test_tests_run_in_parallel(api_url, blocking_test):
     release, state = blocking_test
     with ThreadPoolExecutor(max_workers=4) as pool:
-        pending = [pool.submit(requests.post, f"{api_url}/test", data=LINT_CONTRACT, timeout=60) for _ in range(4)]
+        pending = [
+            pool.submit(requests.post, f"{api_url}/test", data=LINT_CONTRACT, headers=API_KEY_HEADER, timeout=60)
+            for _ in range(4)
+        ]
         assert _wait_until(lambda: state["running"] == 4), f"only {state['running']} of 4 tests ran at once"
 
         release.set()
@@ -152,14 +162,15 @@ def test_a_failing_test_does_not_break_the_server(api_url, monkeypatch):
 
     monkeypatch.setattr(DataContract, "test", test)
 
-    failed = requests.post(f"{api_url}/test", data=LINT_CONTRACT, timeout=10)
+    failed = requests.post(f"{api_url}/test", data=LINT_CONTRACT, headers=API_KEY_HEADER, timeout=10)
     assert failed.status_code == 500
 
-    assert requests.post(f"{api_url}/lint", data=LINT_CONTRACT, timeout=10).status_code == 200
+    assert requests.post(f"{api_url}/lint", data=LINT_CONTRACT, headers=API_KEY_HEADER, timeout=10).status_code == 200
 
 
 def test_an_unresponsive_data_source_times_out_while_the_server_keeps_serving(api_url, silent_server):
     headers = {
+        **API_KEY_HEADER,
         "datacontract-postgres-username": "reader",
         "datacontract-postgres-password": "secret",
         "datacontract-connect-timeout": "2",
@@ -175,7 +186,9 @@ def test_an_unresponsive_data_source_times_out_while_the_server_keeps_serving(ap
         )
         # the server keeps answering while the test waits for the silent data source
         time.sleep(0.5)
-        assert requests.post(f"{api_url}/lint", data=LINT_CONTRACT, timeout=5).status_code == 200
+        assert (
+            requests.post(f"{api_url}/lint", data=LINT_CONTRACT, headers=API_KEY_HEADER, timeout=5).status_code == 200
+        )
 
         response = pending.result()
         elapsed = time.monotonic() - started

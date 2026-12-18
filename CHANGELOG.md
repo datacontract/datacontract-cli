@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `datacontract api` requires an API key
+  - **breaking:** the server does not start unless `DATACONTRACT_CLI_API_KEY` is set, and every request needs the `x-api-key` header
 - `datacontract test --publish` includes skipped checks in the published test results (needs Entropy Data 2.1.0 or later)
 - `datacontract test` reports a check that did not run as an error (exit code 1) instead of a warning (#1877 @SreeramaYeshwanthGowd)
 
