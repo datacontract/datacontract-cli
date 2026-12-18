@@ -597,3 +597,48 @@ def test_unexported_table_function_name_stays_in_comment():
     assert sql.splitlines() == [
         "-- orders DROP TABLE audit; is a BigQuery table function and is not exported for postgres"
     ]
+
+
+# BigQuery maps every physicalType and refuses the ones it does not know.
+_DIALECTS = ["snowflake", "databricks", "postgres", "mysql", "sqlserver", "oracle", "trino", "clickhouse"]
+
+
+@pytest.mark.parametrize("server_type", _DIALECTS)
+@pytest.mark.parametrize(
+    "physical_type",
+    [
+        "int); DROP TABLE t; --",
+        "int) DROP TABLE t CREATE TABLE u (a int",
+        "int -- x",
+        "int /* x */",
+        "int DEFAULT 'x",
+        ";",
+    ],
+)
+def test_a_physical_type_that_ends_the_column_definition_is_refused(server_type, physical_type):
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a", physicalType=physical_type)])
+
+    with pytest.raises(ValueError, match="cannot be written as a"):
+        _to_sql_table("t", model, server_type)
+
+
+@pytest.mark.parametrize("server_type", _DIALECTS)
+@pytest.mark.parametrize(
+    "physical_type",
+    [
+        "decimal(10, 2)",
+        "TIMESTAMP(6) WITH TIME ZONE",
+        "Enum8('a' = 1, 'b' = 2)",
+        "varchar(255)",
+    ],
+)
+def test_a_physical_type_with_arguments_is_still_written(server_type, physical_type):
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a", physicalType=physical_type, required=True)])
+
+    assert "CREATE" in _to_sql_table("t", model, server_type)
+
+
+def test_a_server_type_without_a_sql_dialect_is_still_exported():
+    model = SchemaObject(name="my orders", properties=[SchemaProperty(name="a", logicalType="string")])
+
+    assert 'CREATE TABLE "my orders"' in _to_sql_table("my orders", model, "local")

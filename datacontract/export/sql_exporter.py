@@ -3,7 +3,7 @@ import logging
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject
 
 from datacontract.export.exporter import Exporter, _check_schema_name_for_export, _determine_sql_server_type
-from datacontract.export.sql_identifier import sql_identifier, sql_qualified_identifier
+from datacontract.export.sql_identifier import sql_identifier, sql_qualified_identifier, sql_type
 from datacontract.export.sql_type_converter import convert_to_sql_type
 from datacontract.model.odcs import is_table_valued_function, table_function_arguments
 
@@ -143,7 +143,7 @@ def _to_sql_table(
     current_line = 1
 
     for prop in properties:
-        type_str = convert_to_sql_type(prop, server_type)
+        type_str = sql_type(convert_to_sql_type(prop, server_type), server_type)
         column_name = prop.physicalName or prop.name
         quoted_column_name = sql_identifier(column_name, server_type, always_quote=always_quote)
         if server_type == "clickhouse":
@@ -215,10 +215,11 @@ def _to_sql_table_valued_function(model_name: str, model: SchemaObject, server_t
         model_name,
     )
     arguments = ", ".join(
-        f"{sql_identifier(a['name'], server_type)} {a['physicalType']}" for a in table_function_arguments(model)
+        f"{sql_identifier(a['name'], server_type)} {sql_type(a['physicalType'], server_type)}"
+        for a in table_function_arguments(model)
     )
     columns = ", ".join(
-        f"{sql_identifier(p.physicalName or p.name, server_type)} {convert_to_sql_type(p, server_type)}"
+        f"{sql_identifier(p.physicalName or p.name, server_type)} {sql_type(convert_to_sql_type(p, server_type), server_type)}"
         for p in model.properties or []
     )
     returns = f"RETURNS TABLE<{columns}>\n" if columns else ""
