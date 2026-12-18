@@ -62,6 +62,13 @@ servers:
         value: projects/my-kms-project/locations/europe-west3/keyRings/my-ring/cryptoKeys/my-key
 ```
 
+### INTERVAL columns
+
+BigQuery reports an `INTERVAL` column without a unit, so the ibis library the checks run on types it with a default unit. Ibis versions have none and fail with `Interval precision is None` ([ibis#10357](https://github.com/ibis-project/ibis/issues/10357)).
+Set `DATACONTRACT_BIGQUERY_INTERVAL_PRECISION` (config file: `bigquery.interval_precision`) to an interval unit such as `D` to set that default yourself, either to read `INTERVAL` columns on such a version or to override ibis's choice. It is unset by default, and the error names it when it is needed. One value covers every column: it only lets ibis type the column, and the physical type check still compares the real `INTERVAL`.
+
+Examples of units in Ibis framework: https://github.com/ibis-project/ibis/blob/main/ibis/common/temporal.py#L72
+
 ## Data types
 
 ### Importing

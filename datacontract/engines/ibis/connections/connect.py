@@ -400,6 +400,10 @@ def _connect_bigquery(ibis, server: Server, config: Config):
     # BigQuery requires a dataset on every table name, but the SQL of quality rules may name the table bare.
     con.client.default_query_job_config.default_dataset = f"{con.data_project}.{con.dataset}"
 
+    from datacontract.engines.ibis.connections.bigquery_patch import apply_bigquery_compatibility_patch
+
+    apply_bigquery_compatibility_patch(config.get_bigquery_interval_precision())
+
     kms_key_name = config.get_bigquery_kms_key_name() or _get_custom_property(server, "kmsKeyName")
     if kms_key_name:
         from google.cloud import bigquery
