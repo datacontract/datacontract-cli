@@ -31,7 +31,13 @@ from datacontract.engines.datacontract.check_that_datacontract_contains_valid_se
     check_that_datacontract_contains_valid_server_configuration,
 )
 from datacontract.engines.fastjsonschema.check_jsonschema import check_jsonschema
-from datacontract.engines.http_api import ApiSession, api_headers, confine_to_public_addresses, private_address_refusal
+from datacontract.engines.http_api import (
+    ApiSession,
+    api_headers,
+    confine_to_public_addresses,
+    limited_body,
+    private_address_refusal,
+)
 from datacontract.engines.ibis.ibis_check_execute import build_check_stubs, execute_ibis_checks, set_result
 from datacontract.lint.resolve import _SafeLoaderNoTimestamp
 from datacontract.model.exceptions import DataContractException
@@ -121,6 +127,7 @@ def execute_data_contract_test(
             config,
             dry_run=dry_run,
             public_addresses_only=untrusted_contract and not allow_private_network,
+            limited=untrusted_contract,
         )
 
     model_filters = resolve_row_filters(data_contract, server, run, filter, filters, schema_name, untrusted_contract)
@@ -477,6 +484,7 @@ def process_api_response(
     config: Config | None = None,
     dry_run: bool = False,
     public_addresses_only: bool = False,
+    limited: bool = False,
 ):
     """Fetch the API response, or with schemas that name their `endpoint` one response per schema, and return the
     local server that reads them."""
@@ -516,7 +524,7 @@ def process_api_response(
         if public_addresses_only:
             confine_to_public_addresses(session)
         for file_name, (method, url, params, body) in requests_by_file.items():
-            content = _fetch_api_response(session, config, method, url, params, body)
+            content = _fetch_api_response(session, config, method, url, params, body, limited)
             with open(f"{tmp_dir.name}/{file_name}.json", "w", encoding="utf-8") as f:
                 f.write(content)
             run.log_info(f"Saved API response of {method} {url} to {tmp_dir.name}/{file_name}.json")
@@ -577,8 +585,19 @@ def _api_request(url: str, request: dict) -> tuple[str, str, dict, typing.Any]:
     return method, url, params, request.get("body")
 
 
-def _fetch_api_response(session: ApiSession, config: Config, method: str, url: str, params: dict, body) -> str:
-    """The response as JSON text."""
+def _fetch_api_response(
+    session: ApiSession, config: Config, method: str, url: str, params: dict, body, limited: bool = False
+) -> str:
+    """The response as JSON text. With limited, the API of a posted contract must answer within 60 seconds and 10 MB."""
+    limits = (
+        {
+            "stream": True,
+            "hooks": {"response": limited_body(10 * 1024 * 1024, 60)},
+            "timeout": (config.get_connect_timeout(), 30),
+        }
+        if limited
+        else {"timeout": (config.get_connect_timeout(), None)}
+    )
     headers = {"Accept": "application/json, application/yaml;q=0.9, */*;q=0.8", **api_headers(config)}
     # a string is the JSON text as written, anything else is converted to JSON
     if isinstance(body, str):
@@ -589,7 +608,7 @@ def _fetch_api_response(session: ApiSession, config: Config, method: str, url: s
             url,
             params=params,
             headers=headers,
-            timeout=(config.get_connect_timeout(), None),
+            **limits,
             data=body.encode() if isinstance(body, str) else None,
             json=None if isinstance(body, str) else body,
         )

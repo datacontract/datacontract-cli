@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract api` sends its Azure login only to Azure storage hosts
 - `datacontract api` no longer reads local files referenced with `$ref` in a Data Contract Specification contract
 - `datacontract api` refuses a `schema` URL on a private network address for `/lint`, unless the server runs with `--allow-private-network`
+- `datacontract api` stops the download of a `schema` URL of `POST /lint` after 30 seconds or 2 MB, and the response of an `api` server after 60 seconds or 10 MB
 - `datacontract test` no longer runs SQL placed in the table, schema or project names of a contract when it reads column types
 - `datacontract test` refuses BigQuery table function arguments that add a statement
 - `datacontract import csv` no longer runs SQL placed in the file name or column names
