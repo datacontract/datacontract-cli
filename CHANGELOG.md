@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract api` confines quality rules on `iceberg`, `kafka` and `duckdb` servers to their own data (@SreeramaYeshwanthGowd)
 - `datacontract api` accepts only Microsoft ODBC drivers for SQL Server from a contract or header
 - `datacontract api` refuses row filters that are not read-only
+- `datacontract export spark` no longer writes code placed in schema or field names as Python statements
 - **breaking:** `datacontract api` refuses an `s3` server whose `endpointUrl` is not Amazon S3 or Google Cloud Storage, unless the server runs with `--allow-private-network`
 - **breaking:** `datacontract api` refuses `hana` servers while `DATACONTRACT_HANA_PASSWORD` is set on the server; send the credentials as request headers
 - `datacontract api` uses its SQL Server service principal, Azure CLI or Windows login only for the host set in `DATACONTRACT_SQLSERVER_HOST` on the server (@eugen-goebel)

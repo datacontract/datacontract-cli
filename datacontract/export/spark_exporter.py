@@ -10,6 +10,7 @@ imported there and nowhere else in this module.
 """
 
 import json
+import keyword
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
@@ -112,9 +113,22 @@ def to_spark(contract: OpenDataContractStandard) -> str:
         str: A string representation of the Spark schema for each model in the contract.
     """
     result = []
+    used = set()
     if contract.schema_:
         for schema_obj in contract.schema_:
-            result.append(f"{schema_obj.name} = {print_schema(to_spark_schema(schema_obj))}")
+            name = "".join(c if ("_" + c).isidentifier() else "_" for c in (schema_obj.name or "schema"))
+            if not name.isidentifier():
+                name = "_" + name
+            if keyword.iskeyword(name):
+                name += "_"
+            variable = name
+            suffix = 2
+            while variable in used:
+                variable = f"{name}_{suffix}"
+                suffix += 1
+            used.add(variable)
+
+            result.append(f"{variable} = {print_schema(to_spark_schema(schema_obj))}")
     return "\n\n".join(result)
 
 
@@ -447,7 +461,7 @@ def print_schema(dtype: SparkDataType) -> str:
         Returns:
             str: The code representation of the StructField.
         """
-        name = f'"{column.name}"'
+        name = json.dumps(column.name, ensure_ascii=False)
         data_type = indent(print_schema(column.data_type), 1)
         nullable = indent(f"{column.nullable}", 1)
         if column.metadata:
