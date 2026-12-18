@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract test` no longer runs SQL placed in the schema names, property names, types, file paths or encoding of a contract for JSON, CSV, Parquet and Delta files (@SreeramaYeshwanthGowd)
 - `datacontract test` refuses quality rule queries that write from within a `SELECT`, and DuckDB functions that run SQL given as text
 - `datacontract test` on MySQL no longer takes connection options from the host or database name of a contract
+- `datacontract export go` no longer writes `//go:` directives placed in descriptions, and refuses names that are not Go identifiers
 - `datacontract api` refuses `s3`, `gcs` and `azure` servers whose `location` is not a URL of that storage, such as a local path (@SreeramaYeshwanthGowd)
 - **breaking:** `datacontract api` tests `iceberg` servers only in the catalog set in `DATACONTRACT_ICEBERG_CATALOG_URL` on the server (@SreeramaYeshwanthGowd)
 - `datacontract api` keeps its credential and local file guards when a header replaces an unset variable of the contract

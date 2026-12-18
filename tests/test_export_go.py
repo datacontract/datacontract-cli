@@ -86,3 +86,25 @@ def test_multiline_description_preserves_each_line_as_a_comment():
     actual = to_go_types(contract)
 
     assert 'OrderId string `json:"order_id" avro:"order_id"`  // First line\n    // Second line' in actual
+
+
+@pytest.mark.parametrize("name", ['x\n//go:generate sh -c "echo unsafe"\n', 'x"`\n//go:build ignore\n', "order-id"])
+def test_a_name_that_is_not_an_identifier_is_refused(name):
+    for schema in (
+        SchemaObject(name=name, properties=[SchemaProperty(name="a", logicalType="string")]),
+        SchemaObject(name="orders", properties=[SchemaProperty(name=name, logicalType="string")]),
+        SchemaObject(
+            name="orders",
+            properties=[
+                SchemaProperty(
+                    name="o", logicalType="object", properties=[SchemaProperty(name=name, logicalType="string")]
+                )
+            ],
+        ),
+    ):
+        contract = OpenDataContractStandard(
+            apiVersion="v3.1.0", kind="DataContract", id="a", version="1", status="active", schema=[schema]
+        )
+
+        with pytest.raises(ValueError, match="cannot be written as a Go identifier"):
+            to_go_types(contract)
