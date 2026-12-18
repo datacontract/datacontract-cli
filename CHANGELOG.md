@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-This release is stricter about the content of data contracts. We recommend upgrading, especially if you run `datacontract api`, use `datacontract edit`, or process contracts from others. See the advisories [GHSA-f7p6-qh95-gmqm](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-f7p6-qh95-gmqm), [GHSA-cj9c-63j6-pfj5](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-cj9c-63j6-pfj5) and [GHSA-gjmw-vj82-94f9](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-gjmw-vj82-94f9).
+This release is stricter about the content of data contracts. We recommend upgrading, especially if you run `datacontract api`, use `datacontract edit`, or process contracts from others. See the advisories [GHSA-f7p6-qh95-gmqm](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-f7p6-qh95-gmqm), [GHSA-cj9c-63j6-pfj5](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-cj9c-63j6-pfj5), [GHSA-gjmw-vj82-94f9](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-gjmw-vj82-94f9) and [GHSA-hg25-rhcw-hqcm](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-hg25-rhcw-hqcm).
 
 - `datacontract api`:
   - **breaking:** tests `s3` servers only on Amazon S3 and Google Cloud Storage; any other `endpointUrl` needs `--allow-private-network`
