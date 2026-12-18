@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-18
+
+**Before you upgrade:** this release has breaking changes, mostly for `datacontract api`. Look for the entries marked **breaking**.
+
 ### Added
 - BigQuery table functions can be imported with `datacontract import bigquery --table-valued-function` or `--include-table-valued-functions`, tested with `datacontract test`, and exported with `datacontract export bigquery` and `export sql` (#1855 @congd123)
 - `datacontract test` on an `athena` server reads Iceberg tables at a tag, branch, or snapshot ID set with `DATACONTRACT_ATHENA_REF` (#1882 @JdataNich)
@@ -17,44 +21,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **breaking:** the server does not start unless `DATACONTRACT_CLI_API_KEY` is set, and every request needs the `x-api-key` header
 - `datacontract test`:
   - **breaking:** applies new keys to the checks of `exclusiveMinimum`, `exclusiveMaximum`, and of a schema-level `duplicateValues` rule (#1876 @SreeramaYeshwanthGowd)
-  - reports a check that did not run as an error (exit code 1) instead of a warning (#1877 @SreeramaYeshwanthGowd)
+  - **breaking:** reports a check that did not run as an error (exit code 1) instead of a warning (#1877 @SreeramaYeshwanthGowd)
   - `--publish` includes skipped checks in the published test results (needs Entropy Data 2.1.0 or later)
 
 ### Security
+
+This release is stricter about the content of data contracts. We recommend upgrading, especially if you run `datacontract api`, use `datacontract edit`, or process contracts from others. See the advisories [GHSA-f7p6-qh95-gmqm](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-f7p6-qh95-gmqm), [GHSA-cj9c-63j6-pfj5](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-cj9c-63j6-pfj5) and [GHSA-gjmw-vj82-94f9](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-gjmw-vj82-94f9).
+
 - `datacontract api`:
-  - **breaking:** refuses an `s3` server whose `endpointUrl` is not Amazon S3 or Google Cloud Storage, unless the server runs with `--allow-private-network`
+  - **breaking:** tests `s3` servers only on Amazon S3 and Google Cloud Storage; any other `endpointUrl` needs `--allow-private-network`
   - **breaking:** tests `iceberg` servers only in the catalog set in `DATACONTRACT_ICEBERG_CATALOG_URL` on the server (@SreeramaYeshwanthGowd)
-  - **breaking:** refuses `hana` servers while `DATACONTRACT_HANA_PASSWORD` is set on the server; send the credentials as request headers
-  - refuses `s3`, `gcs` and `azure` servers whose `location` is not a URL of that storage, such as a local path (@SreeramaYeshwanthGowd)
-  - confines quality rules on `iceberg`, `kafka` and `duckdb` servers to their own data (@SreeramaYeshwanthGowd)
-  - refuses row filters that are not read-only
-  - uses its SQL Server service principal, Azure CLI or Windows login only for the host set in `DATACONTRACT_SQLSERVER_HOST` on the server (@eugen-goebel)
-  - uses its AWS identity on Redshift only for the host set in `DATACONTRACT_REDSHIFT_HOST` on the server
-  - sends its Azure login only to Azure storage hosts
-  - no longer sends its schema registry password to a registry named in a request header
-  - keeps its credential and local file guards when a header replaces an unset variable of the contract
-  - accepts only Microsoft ODBC drivers for SQL Server from a contract or header
-  - no longer reads local files referenced with `$ref` in a Data Contract Specification contract
-  - refuses a `schema` URL on a private network address for `/lint`, unless the server runs with `--allow-private-network`
-  - stops the download of a `schema` URL of `POST /lint` after 30 seconds or 2 MB, and the response of an `api` server after 60 seconds or 10 MB
-  - stops a `schema` of `POST /lint` that takes longer than 5 seconds to validate the contract
-- `datacontract edit` answers only the browser page it opened: every request needs the token in the editor link
+  - **breaking:** takes the credentials of `hana` servers from the request headers, and refuses these servers while `DATACONTRACT_HANA_PASSWORD` is set on the server
+  - **breaking:** uses its own SQL Server login only for the host set in `DATACONTRACT_SQLSERVER_HOST`, and its AWS identity on Redshift only for the host set in `DATACONTRACT_REDSHIFT_HOST` (@eugen-goebel)
+  - uses its Azure login only for Azure storage hosts, and its schema registry password only for the registry set on the server
+  - requires a URL of the storage as `location` of `s3`, `gcs` and `azure` servers, and a Microsoft ODBC driver for SQL Server (@SreeramaYeshwanthGowd)
+  - confines quality rules on `iceberg`, `kafka` and `duckdb` servers to their own data, and requires read-only row filters (@SreeramaYeshwanthGowd)
+  - checks a server with the request headers and variables already applied
+  - reads a `schema` URL of `POST /lint` only from public addresses, unless the server runs with `--allow-private-network`, and refuses a `$ref` to a local file in a Data Contract Specification contract
+  - limits a `schema` of `POST /lint` to 30 seconds and 2 MB of download and 5 seconds of validation, and the response of an `api` server to 60 seconds and 10 MB
+- `datacontract edit` opens the editor through a link with a token; the address without the token does not work
 - `datacontract test`:
-  - no longer runs SQL placed in the schema names, property names, types, file paths or encoding of a contract for JSON, CSV, Parquet and Delta files (@SreeramaYeshwanthGowd)
-  - no longer runs SQL placed in the table, schema or project names of a contract when it reads column types
-  - refuses quality rule queries that write from within a `SELECT`, and DuckDB functions that run SQL given as text
-  - on MySQL no longer takes connection options from the host or database name of a contract
-  - refuses BigQuery table function arguments that add a statement
+  - treats the names, types, file paths and connection values of a contract as data in the SQL it builds (@SreeramaYeshwanthGowd)
+  - refuses quality rule queries with a nested write, and DuckDB functions that take SQL as text
 - `datacontract export`:
-  - `sql` and `sql-query` no longer write SQL placed in the names, the id or a `physicalType` of a contract as statements
-  - `dbt-staging-sql` no longer lets the contract id, a schema name or a property name add dbt template code or SQL to the output
-  - `pydantic-model` and `sqlalchemy` rename names that are not Python identifiers, which could add code to the output, and keep the original name as alias or column name
-  - `spark` no longer writes code placed in schema or field names as Python statements
-  - `go` no longer writes `//go:` directives placed in descriptions, and refuses names that are not Go identifiers
-  - `html` no longer links URLs that run code, such as `javascript:`
-- JSON Schema validation no longer retrieves nested external `$ref` URLs or files
-- `datacontract dbt sync` writes `{{`, `{%` and `{#` in the text of a contract as text, so dbt no longer runs them as template code
-- `datacontract import csv` no longer runs SQL placed in the file name or column names
+  - `sql`, `sql-query` and `dbt-staging-sql` quote names that are not plain identifiers, and `sql` refuses a `physicalType` that is not a single type
+  - `pydantic-model` and `sqlalchemy` rename names that are not Python identifiers and keep the original as alias or column name; `spark` renames such schema names
+  - `go` writes every line of a description as a comment, and refuses names that are not Go identifiers
+  - `html` writes `#` for `javascript:`, `data:` and `vbscript:` links
+- **breaking:** JSON Schema validation resolves `$ref` only within the schema document
+- `datacontract dbt sync` writes `{{`, `{%` and `{#` in a contract as literal text
+- `datacontract import csv` quotes the file name and column names
 
 ### Fixed
 - `datacontract test`:
