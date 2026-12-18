@@ -5,7 +5,7 @@ from typing import Optional
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty
 
 from datacontract.export.exporter import Exporter
-from datacontract.export.python_identifier import require_python_identifier
+from datacontract.export.python_identifier import python_identifier
 from datacontract.model.enum_values import get_enum_values
 from datacontract.model.map_type import get_map_key, get_map_value
 
@@ -75,7 +75,7 @@ def product_of(nodes: list[typing.Any]) -> ast.Subscript:
 type_annotation_type = typing.Union[ast.Name, ast.Attribute, ast.Constant, ast.Subscript]
 
 
-def field_value(prop: SchemaProperty) -> ast.expr | None:
+def field_value(prop: SchemaProperty, field_name: str) -> ast.expr | None:
     """None means a bare annotation with no assignment."""
     match prop.logicalType:
         case "string":
@@ -96,6 +96,8 @@ def field_value(prop: SchemaProperty) -> ast.expr | None:
         # Draft-04 JSON Schema had boolean exclusive bounds, and an empty pattern does not import back.
         if isinstance(value, (int, float, str)) and not isinstance(value, bool) and value != "":
             keywords.append(ast.keyword(arg=keyword, value=ast.Constant(value)))
+    if field_name != prop.name:
+        keywords.insert(0, ast.keyword(arg="alias", value=ast.Constant(prop.name)))
     if not keywords:
         return None if prop.required else ast.Constant(None)
     if not prop.required:
@@ -159,7 +161,7 @@ def constant_field_annotation(
                 return (list_of(annotated_type), new_class)
             return (list_of(ast.Name("typing.Any", ctx=ast.Load())), None)
         case "object":
-            class_name = require_python_identifier(field_name, capitalize=True)
+            class_name = python_identifier(field_name.capitalize())
             classdef = generate_field_class(class_name, prop)
             return (ast.Name(class_name, ctx=ast.Load()), classdef)
         case "vector":
@@ -205,7 +207,7 @@ def constant_field_annotation(
                 elif physical_type == "null":
                     return (ast.Constant("None"), None)
                 elif physical_type in ["record", "struct"]:
-                    class_name = require_python_identifier(field_name, capitalize=True)
+                    class_name = python_identifier(field_name.capitalize())
                     classdef = generate_field_class(class_name, prop)
                     return (ast.Name(class_name, ctx=ast.Load()), classdef)
             # Default to string
@@ -232,11 +234,14 @@ def field_definitions(properties: list[SchemaProperty]) -> tuple[list[ast.Expr],
     annotations = []
     classes = []
     for prop in properties:
-        field_name = require_python_identifier(prop.name)
+        field_name = python_identifier(prop.name)
         (ann, new_class) = type_annotation(field_name, prop)
         annotations.append(
             ast.AnnAssign(
-                target=ast.Name(id=field_name, ctx=ast.Store()), annotation=ann, value=field_value(prop), simple=1
+                target=ast.Name(id=field_name, ctx=ast.Store()),
+                annotation=ann,
+                value=field_value(prop, field_name),
+                simple=1,
             )
         )
         if prop.description and is_simple_field(prop):
@@ -252,7 +257,6 @@ def class_body(statements: list[typing.Any]) -> list[typing.Any]:
 
 
 def generate_field_class(field_name: str, prop: SchemaProperty) -> ast.ClassDef:
-    field_name = require_python_identifier(field_name)
     prop_type = _get_type(prop) or ""
     physical_type = (prop.physicalType or "").lower()
     assert prop_type == "object" or physical_type in {"record", "struct"}
@@ -268,7 +272,7 @@ def generate_field_class(field_name: str, prop: SchemaProperty) -> ast.ClassDef:
 
 
 def generate_model_class(name: str, schema_obj: SchemaObject) -> ast.ClassDef:
-    class_name = require_python_identifier(name, capitalize=True)
+    class_name = python_identifier(name.capitalize())
     (field_assignments, nested_classes) = field_definitions(schema_obj.properties or [])
     documentation = [ast.Expr(ast.Constant(schema_obj.description))] if schema_obj.description else []
     result = ast.ClassDef(

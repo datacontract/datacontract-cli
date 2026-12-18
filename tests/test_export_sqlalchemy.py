@@ -135,21 +135,35 @@ def test_model_description_export():
     compile(result, "<generated SQLAlchemy model>", "exec")
 
 
-@pytest.mark.parametrize(
-    ("schema_name", "field_name"),
-    [
-        (INJECTED_IDENTIFIER, "safe_field"),
-        ("SafeModel", INJECTED_IDENTIFIER),
-        ("SafeModel", "class"),
-        ("SafeModel", "field()"),
-    ],
-)
-def test_unsafe_python_identifiers_are_rejected(schema_name, field_name):
+def test_names_that_are_not_python_identifiers_keep_their_column_name():
+    schema = SchemaObject(
+        name="order-items",
+        properties=[
+            SchemaProperty(name="order-id", logicalType="string", required=True),
+            SchemaProperty(name="from", logicalType="string"),
+        ],
+    )
+    ast_class = conv.generate_model_class("order-items", schema)
+    assert (
+        ast.unparse(ast_class)
+        == dedent(
+            """
+    class Order_items(Base):
+        __tablename__ = 'order-items'
+        __table_args__ = {'comment': None, 'schema': None}
+        order_id = Column('order-id', String(None), nullable=False, comment=None, primary_key=None)
+        from_ = Column('from', String(None), nullable=True, comment=None, primary_key=None)
+    """
+        ).strip()
+    )
+
+
+@pytest.mark.parametrize(("schema_name", "field_name"), [(INJECTED_IDENTIFIER, "f"), ("orders", INJECTED_IDENTIFIER)])
+def test_names_cannot_add_code(schema_name, field_name):
     contract = OpenDataContractStandard(
         apiVersion="v3.1.0",
         kind="DataContract",
         schema=[SchemaObject(name=schema_name, properties=[SchemaProperty(name=field_name, logicalType="string")])],
     )
-
-    with pytest.raises(ValueError, match="valid Python identifier"):
-        conv.to_sqlalchemy_model_str(contract)
+    module = ast.parse(conv.to_sqlalchemy_model_str(contract))
+    assert [type(node) for node in module.body[-1].body] == [ast.Assign, ast.Assign, ast.Assign]

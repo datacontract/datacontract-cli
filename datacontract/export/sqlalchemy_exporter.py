@@ -5,7 +5,7 @@ from typing import List, Optional
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty, Server
 
 from datacontract.export.exporter import Exporter, _determine_sql_server_type
-from datacontract.export.python_identifier import require_python_identifier
+from datacontract.export.python_identifier import python_identifier
 
 
 class SQLAlchemyExporter(Exporter):
@@ -106,8 +106,8 @@ def Call(name, *args, **kwargs) -> ast.Call:
     )
 
 
-def Column(predicate, **kwargs) -> ast.Call:
-    return Call("Column", predicate, **kwargs)
+def Column(*args, **kwargs) -> ast.Call:
+    return Call("Column", *args, **kwargs)
 
 
 def sqlalchemy_primitive(prop: SchemaProperty):
@@ -161,7 +161,9 @@ def constant_field_value(field_name: str, prop: SchemaProperty) -> tuple[ast.Cal
     if new_type is None:
         raise RuntimeError(f"Unsupported field type {prop_type}.")
 
+    column_name = [ast.Constant(prop.name)] if field_name != prop.name else []
     return Column(
+        *column_name,
         new_type,
         nullable=not prop.required,
         comment=prop.description,
@@ -182,7 +184,7 @@ def field_definitions(properties: List[SchemaProperty]) -> tuple[list[ast.Expr],
     annotations: list[ast.Expr] = []
     classes: list[typing.Any] = []
     for prop in properties:
-        field_name = require_python_identifier(prop.name)
+        field_name = python_identifier(prop.name)
         (ann, new_class) = column_assignment(field_name, prop)
         annotations.append(ast.Assign(targets=[ast.Name(id=field_name, ctx=ast.Store())], value=ann, lineno=0))
     return (annotations, classes)
@@ -191,7 +193,7 @@ def field_definitions(properties: List[SchemaProperty]) -> tuple[list[ast.Expr],
 def generate_model_class(
     name: str, schema_obj: SchemaObject, server: Optional[Server] = None, sql_server_type: str = ""
 ) -> ast.ClassDef:
-    class_name = require_python_identifier(name, capitalize=True)
+    class_name = python_identifier(name.capitalize())
     (field_assignments, nested_classes) = field_definitions(schema_obj.properties or [])
     documentation = [ast.Expr(ast.Constant(schema_obj.description))] if schema_obj.description else []
 
