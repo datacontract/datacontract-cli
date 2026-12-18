@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **breaking:** `datacontract api` refuses `hana` servers while `DATACONTRACT_HANA_PASSWORD` is set on the server; send the credentials as request headers
 - `datacontract api` uses its SQL Server service principal, Azure CLI or Windows login only for the host set in `DATACONTRACT_SQLSERVER_HOST` on the server (@eugen-goebel)
 - `datacontract api` uses its AWS identity on Redshift only for the host set in `DATACONTRACT_REDSHIFT_HOST` on the server
+- `datacontract edit` answers only the browser page it opened: every request needs the token in the editor link
 - `datacontract api` no longer sends its schema registry password to a registry named in a request header
 - `datacontract api` sends its Azure login only to Azure storage hosts
 - `datacontract api` no longer reads local files referenced with `$ref` in a Data Contract Specification contract
