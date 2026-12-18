@@ -14,6 +14,7 @@ from datacontract.engines.checks.check_spec import MetricType
 from datacontract.engines.checks.create_checks import create_checks, to_schema_name
 from datacontract.engines.checks.custom_quality_check import CustomQualityChecks
 from datacontract.engines.checks.dimensions import default_dimension
+from datacontract.engines.checks.sql_guard import dialect_for_server_type, refusal_reason
 
 if typing.TYPE_CHECKING:
     from duckdb.duckdb import DuckDBPyConnection
@@ -35,7 +36,7 @@ from datacontract.engines.ibis.ibis_check_execute import build_check_stubs, exec
 from datacontract.lint.resolve import _SafeLoaderNoTimestamp
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import Check, ResultEnum, Run
-from datacontract.model.server import normalize_server_format, resolve_server_overrides
+from datacontract.model.server import get_server_type, normalize_server_format, resolve_server_overrides
 
 
 def execute_data_contract_test(
@@ -123,7 +124,7 @@ def execute_data_contract_test(
             public_addresses_only=untrusted_contract and not allow_private_network,
         )
 
-    model_filters = resolve_row_filters(data_contract, server, run, filter, filters, schema_name)
+    model_filters = resolve_row_filters(data_contract, server, run, filter, filters, schema_name, untrusted_contract)
     custom_quality_checks = CustomQualityChecks(config, untrusted_contract)
 
     if server.type == "hana":
@@ -239,6 +240,7 @@ def resolve_row_filters(
     filter: str | None,
     filters: dict[str, str] | None,
     schema_name: str = "all",
+    untrusted_contract: bool = False,
 ) -> dict[str, str] | None:
     """Normalize --filter/--filters into a mapping of physical model name to predicate.
 
@@ -282,6 +284,18 @@ def resolve_row_filters(
             f"Available schemas: {sorted(schema_by_name)}",
             engine="datacontract-cli",
         )
+    if untrusted_contract:
+        dialect = dialect_for_server_type(get_server_type(server))
+        for name, predicate in filters.items():
+            refusal = refusal_reason(f"SELECT * FROM filtered_rows WHERE {predicate}", dialect)
+            if refusal:
+                raise DataContractException(
+                    type="lint",
+                    name="Check row filter arguments",
+                    result=ResultEnum.failed,
+                    reason=f"The row filter of schema {name} is not applied. {refusal}",
+                    engine="datacontract-cli",
+                )
     run.filters = dict(filters)
     for name, predicate in filters.items():
         run.log_info(f"Applying row filter to schema {name}: {predicate}")

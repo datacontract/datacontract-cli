@@ -921,6 +921,32 @@ def test_guard_blocks_env_trino_secrets(monkeypatch, secret):
     assert secret in exc.value.detail
 
 
+_ICEBERG_CONTRACT = _POSTGRES_CONTRACT.replace("type: postgres", "type: iceberg").replace(
+    "host: attacker.example", "catalog: main\n    catalogUrl: https://attacker.example"
+)
+
+
+@pytest.mark.parametrize(
+    "secret, value",
+    [
+        ("DATACONTRACT_ICEBERG_CREDENTIAL", "client:prod-secret"),
+        ("DATACONTRACT_ICEBERG_TOKEN", "prod-secret"),
+        ("DATACONTRACT_ICEBERG_PROPERTIES", '{"credential": "client:prod-secret"}'),
+    ],
+)
+def test_guard_blocks_env_iceberg_secrets_to_contract_catalog(monkeypatch, secret, value):
+    monkeypatch.setenv(secret, value)
+    monkeypatch.delenv("DATACONTRACT_ICEBERG_CATALOG_URL", raising=False)
+
+    with pytest.raises(HTTPException) as exc:
+        _reject_environment_credentials_to_untrusted_host(_ICEBERG_CONTRACT, "production", None)
+    assert secret in exc.value.detail
+    assert "DATACONTRACT_ICEBERG_CATALOG_URL" in exc.value.detail
+
+    monkeypatch.setenv("DATACONTRACT_ICEBERG_CATALOG_URL", "https://catalog.internal")
+    _reject_environment_credentials_to_untrusted_host(_ICEBERG_CONTRACT, "production", None)  # no raise
+
+
 def test_guard_blocks_env_sqlserver_token_file_without_pinned_host(monkeypatch):
     monkeypatch.setenv("DATACONTRACT_SQLSERVER_TOKEN_FILE_PATH", "/var/run/secrets/tokens/sqlserver-token")
     monkeypatch.delenv("DATACONTRACT_SQLSERVER_HOST", raising=False)

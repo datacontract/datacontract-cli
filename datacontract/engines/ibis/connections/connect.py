@@ -12,6 +12,7 @@ wrapped with the ibis duckdb backend. Only the Spark-session server types
 from __future__ import annotations
 
 import logging
+import re
 import struct
 import sys
 import typing
@@ -20,7 +21,7 @@ from open_data_contract_standard.model import OpenDataContractStandard, Server
 
 from datacontract.config import DEPRECATED_OPTIONS, Config, unknown_snowflake_env_names
 from datacontract.engines.ibis.connections import aws_credentials
-from datacontract.engines.ibis.connections.duckdb_connection import get_duckdb_connection
+from datacontract.engines.ibis.connections.duckdb_connection import get_duckdb_connection, restrict_to_paths
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import Check, ResultEnum, Run
 from datacontract.model.server import LINT_ONLY_SERVER_TYPES, get_server_type
@@ -91,6 +92,8 @@ def connect_ibis(
 
         run.log_info(f"Connecting to iceberg catalog {server.catalogUrl} via duckdb")
         con = read_iceberg_tables(data_contract, server, run, duckdb_connection, schema_name=schema_name, config=config)
+        if untrusted_contract and duckdb_connection is None:
+            restrict_to_paths(con, [])
         return ibis.duckdb.from_connection(con)
 
     if server_type == "kafka":
@@ -98,6 +101,8 @@ def connect_ibis(
 
         run.log_info(f"Connecting to kafka {server.format} via duckdb")
         con = read_kafka_topic(data_contract, server, run, config, duckdb_connection)
+        if untrusted_contract and duckdb_connection is None:
+            restrict_to_paths(con, [])
         return ibis.duckdb.from_connection(con)
 
     if server_type == "dataframe":
@@ -171,7 +176,7 @@ def connect_ibis(
 
     # `mssql` is what ODBC, ibis and dbt call SQL Server; ODCS spells it `sqlserver`.
     if server_type in ("sqlserver", "mssql"):
-        return _connect_sqlserver(ibis, server, config)
+        return _connect_sqlserver(ibis, server, config, untrusted_contract)
 
     if server_type == "oracle":
         from datacontract.engines.ibis.connections.oracle_patch import apply_oracle_compatibility_patch
@@ -637,7 +642,6 @@ def _connect_mysql_via_duckdb(ibis, server: Server, run: Run, config: Config, un
     from datacontract.engines.ibis.connections.duckdb_connection import (
         _attach_mysql,
         _load_extension,
-        restrict_to_paths,
     )
 
     user = config.get_mysql_username(required=True)
@@ -677,13 +681,15 @@ def _use_attached_database(con, catalog: str, database: str | None):
 # pyodbc pre-connect attribute for an Entra ID access token (SQL_COPT_SS_ACCESS_TOKEN).
 SQL_COPT_SS_ACCESS_TOKEN = 1256
 
+_MICROSOFT_ODBC_DRIVER = re.compile(r"ODBC Driver \d+ for SQL Server")
 
-def _connect_sqlserver(ibis, server: Server, config: Config):
+
+def _connect_sqlserver(ibis, server: Server, config: Config, untrusted_contract: bool = False):
     # Not ibis.mssql.connect: it sends UID/PWD even as None (refused next to an
     # access token) and brace-escapes only the password, not host/database/driver.
     import pyodbc
 
-    kwargs = _sqlserver_connection_kwargs(server, config)
+    kwargs = _sqlserver_connection_kwargs(server, config, untrusted_contract)
     host, port = kwargs.pop("host"), kwargs.pop("port")
     kwargs["server"] = f"{host},{port}"
     for key in ("server", "database", "driver", "user", "password"):
@@ -696,7 +702,7 @@ def _connect_sqlserver(ibis, server: Server, config: Config):
     return ibis.mssql.from_connection(con)
 
 
-def _sqlserver_connection_kwargs(server: Server, config: Config) -> dict:
+def _sqlserver_connection_kwargs(server: Server, config: Config, untrusted_contract: bool = False) -> dict:
     """Build the ``pyodbc.connect`` kwargs, selecting the auth mode from env vars.
 
     ``DATACONTRACT_SQLSERVER_AUTHENTICATION`` picks the mode (default ``sql``):
@@ -716,7 +722,21 @@ def _sqlserver_connection_kwargs(server: Server, config: Config) -> dict:
     connection-string attributes, so they use the ODBC spellings. ``cli`` and ``token`` set
     ``attrs_before``, a pre-connect attribute rather than a connection-string keyword.
     """
-    driver = _get_custom_property(server, "driver") or config.get_sqlserver_driver()
+    contract_driver = _get_custom_property(server, "driver")
+    driver = contract_driver or config.get_sqlserver_driver()
+    if (
+        untrusted_contract
+        and (contract_driver or config.option_source("sqlserver_driver") == "request")
+        and not _MICROSOFT_ODBC_DRIVER.fullmatch(driver)
+    ):
+        # The ODBC driver manager loads whatever library this names, which may also be a path.
+        raise DataContractException(
+            type="sqlserver-connection",
+            name="driver_not_allowed",
+            reason=f"The ODBC driver '{driver}' is not used: a contract or header may only name a Microsoft "
+            "'ODBC Driver <version> for SQL Server'. The API server can set any in DATACONTRACT_SQLSERVER_DRIVER.",
+            engine="datacontract-cli",
+        )
 
     # TRUSTED_CONNECTION predates the AUTHENTICATION variable, so it only fills in when no
     # mode was chosen. Letting it override instead would mean a leftover flag silently

@@ -6,18 +6,32 @@ Two independent controls, tested here:
   2. duckdb is confined to the contract's own data locations
 """
 
+from types import SimpleNamespace
+
 import duckdb
 import pytest
 from fastapi.testclient import TestClient
-from open_data_contract_standard.model import DataQuality, Server
+from open_data_contract_standard.model import (
+    DataQuality,
+    OpenDataContractStandard,
+    SchemaObject,
+    SchemaProperty,
+    Server,
+)
 
 from datacontract.api import ALLOW_LOCAL_FILES_ENV, app
 from datacontract.data_contract import DataContract
 from datacontract.engines.checks.create_checks import prepare_query
 from datacontract.engines.checks.sql_guard import dialect_for_server_type, refusal_reason
+from datacontract.engines.data_contract_test import resolve_row_filters
 from datacontract.engines.ibis.connections.connect import _use_attached_database
-from datacontract.engines.ibis.connections.duckdb_connection import restrict_to_paths
-from datacontract.model.run import ResultEnum
+from datacontract.engines.ibis.connections.duckdb_connection import (
+    check_remote_location,
+    get_duckdb_connection,
+    restrict_to_paths,
+)
+from datacontract.model.exceptions import DataContractException
+from datacontract.model.run import ResultEnum, Run
 
 client = TestClient(app)
 
@@ -106,6 +120,42 @@ def test_a_query_is_read_only(query):
 )
 def test_a_statement_that_is_not_a_query_is_refused(statement):
     assert refusal_reason(statement) is not None
+
+
+@pytest.mark.parametrize(
+    "server_type, query",
+    [
+        ("postgres", "WITH gone AS (DELETE FROM orders RETURNING id) SELECT count(*) FROM gone"),
+        ("postgres", "WITH new AS (INSERT INTO orders VALUES (1) RETURNING id) SELECT count(*) FROM new"),
+        ("postgres", "WITH new AS (UPDATE orders SET id = 1 RETURNING id) SELECT count(*) FROM new"),
+        ("postgres", "SELECT * INTO copied FROM orders"),
+        ("sqlserver", "SELECT * INTO copied FROM orders"),
+    ],
+)
+def test_a_write_nested_in_a_select_is_refused(server_type, query):
+    assert "read-only query" in refusal_reason(query, dialect_for_server_type(server_type))
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT count(*) FROM mysql_query('mysqldb', 'DELETE FROM orders')",
+        "SELECT count(*) FROM MySQL_Query('mysqldb', 'DELETE FROM orders')",
+        """SELECT count(*) FROM "mysql_query"('mysqldb', 'DELETE FROM orders')""",
+        "SELECT count(*) FROM system.main.mysql_query('mysqldb', 'DELETE FROM orders')",
+        "SELECT (SELECT count(*) FROM mysql_query('mysqldb', 'DELETE FROM orders'))",
+        "SELECT * FROM mysql_execute('mysqldb', 'DELETE FROM orders')",
+        "SELECT * FROM query('SELECT count(*) FROM mysql' || '_query(''mysqldb'', ''DELETE FROM orders'')')",
+        "SELECT * FROM json_execute_serialized_sql(json_serialize_sql('SELECT 1'))",
+    ],
+)
+def test_sql_given_as_text_is_refused_on_duckdb(query):
+    """The guard cannot read the text, which duckdb or the attached database then runs."""
+    assert "SQL given as text" in refusal_reason(query, "duckdb")
+
+
+def test_a_column_named_like_a_refused_function_is_allowed():
+    assert refusal_reason("SELECT count(query) FROM orders WHERE mysql_query IS NULL", "duckdb") is None
 
 
 @pytest.mark.parametrize(
@@ -354,6 +404,215 @@ def test_a_glob_location_allows_its_directory_only(tmp_path):
         con.sql(f"SELECT content FROM read_text('{tmp_path}/secret.txt')")
 
 
+@pytest.mark.parametrize("server_type", ["iceberg", "kafka"])
+def test_an_untrusted_contract_cannot_read_a_file_through_a_server_loaded_into_duckdb(
+    server_type, secret_file, monkeypatch
+):
+    """These load their data into duckdb, so a quality rule on them is duckdb SQL as well."""
+    pyarrow = pytest.importorskip("pyarrow")
+    if server_type == "iceberg":
+        pytest.importorskip("pyiceberg")
+        table = SimpleNamespace(scan=lambda: SimpleNamespace(to_arrow=lambda: pyarrow.table({"id": ["1"]})))
+        monkeypatch.setattr(
+            "datacontract.engines.ibis.connections.iceberg.load_iceberg_catalog",
+            lambda server, config=None: SimpleNamespace(load_table=lambda identifier: table),
+        )
+    else:
+        monkeypatch.setattr(
+            "datacontract.engines.ibis.connections.kafka.consume_topic", lambda *args, **kwargs: [b'{"id": "1"}']
+        )
+
+    def test(query):
+        contract = f"""apiVersion: v3.2.0
+kind: DataContract
+id: orders
+version: 1.0.0
+status: active
+servers:
+  - server: production
+    type: {server_type}
+    host: localhost:9092
+    format: json
+    catalog: main
+    catalogUrl: https://catalog.example.com
+schema:
+  - name: orders
+    properties:
+      - name: id
+        logicalType: string
+    quality:
+      - type: sql
+        query: {query}
+        mustBe: 1
+"""
+        run = DataContract(data_contract_str=contract, untrusted_contract=True, inline_references=False).test()
+        return run, next(c for c in run.checks if c.type == "model_quality_sql")
+
+    run, check = test(f"SELECT content FROM read_text('{secret_file}')")
+    assert "super-secret-value" not in run.model_dump_json()
+    assert "Permission Error" in run.model_dump_json()
+
+    _, check = test("SELECT count(*) FROM orders")
+    assert check.result == ResultEnum.passed
+
+
+@pytest.mark.parametrize(
+    "server_type, location",
+    [
+        ("s3", "{path}"),
+        ("s3", "file://{path}"),
+        ("s3", "https://internal.example.com/orders.json"),
+        ("gcs", "{path}"),
+        ("azure", "{path}"),
+        ("azure", "https://internal.example.com/orders.json"),
+        ("s3", "{{model}}"),
+    ],
+)
+def test_an_untrusted_remote_server_cannot_point_at_a_local_file(server_type, location, secret_file):
+    """Its location is the one place the sandbox lets the contract read, so it must not be a local path."""
+    location = location.format(path=secret_file)
+    server = Server(server="production", type=server_type, location=location, format="csv")
+
+    with pytest.raises(DataContractException, match="location"):
+        get_duckdb_connection(_orders(), server, Run.create_run(), untrusted_contract=True)
+
+
+@pytest.mark.parametrize(
+    "server_type, location",
+    [
+        ("s3", "s3://bucket/{model}/*.json"),
+        ("s3", "s3a://bucket/orders.json"),
+        ("gcs", "gs://bucket/orders.json"),
+        ("gcs", "s3://bucket/orders.json"),
+        ("azure", "abfss://container@account.dfs.core.windows.net/orders.json"),
+        ("azure", "az://container/orders.json"),
+        ("azure", "https://account.blob.core.windows.net/container/orders/"),
+    ],
+)
+def test_the_documented_remote_locations_are_accepted(server_type, location):
+    check_remote_location(Server(server="production", type=server_type, location=location))
+
+
+def test_an_untrusted_row_filter_is_read_only():
+    server = Server(server="production", type="mysql")
+
+    with pytest.raises(DataContractException, match="SQL given as text"):
+        resolve_row_filters(
+            _orders(),
+            server,
+            Run.create_run(),
+            "1 = (SELECT count(*) FROM mysql_query('mysqldb', 'DELETE FROM orders'))",
+            None,
+            untrusted_contract=True,
+        )
+
+    assert resolve_row_filters(_orders(), server, Run.create_run(), "id = '1'", None, untrusted_contract=True) == {
+        "orders": "id = '1'"
+    }
+
+
+# --- contract values are data in the SQL the CLI writes, not SQL -------------
+
+
+def _orders(name: str = "orders", properties: list[SchemaProperty] | None = None) -> OpenDataContractStandard:
+    return OpenDataContractStandard(
+        apiVersion="v3.2.0",
+        kind="DataContract",
+        id="orders",
+        version="1.0.0",
+        schema=[SchemaObject(name=name, properties=properties or [SchemaProperty(name="id", logicalType="string")])],
+    )
+
+
+@pytest.fixture
+def data_files(tmp_path):
+    con = duckdb.connect()
+    for file_format in ("json", "csv", "parquet"):
+        con.sql(f"COPY (SELECT '1' AS id) TO '{tmp_path}/orders.{file_format}' (FORMAT {file_format})")
+    return tmp_path
+
+
+@pytest.mark.parametrize("file_format", ["json", "csv", "parquet"])
+def test_a_quote_in_a_schema_name_does_not_end_the_identifier(file_format, data_files):
+    written = data_files / "written.csv"
+    name = f"""o" AS SELECT 1; COPY (SELECT 1) TO '{written}'; --"""
+    server = Server(server="s", type="local", path=f"{data_files}/orders.{file_format}", format=file_format)
+
+    con = get_duckdb_connection(_orders(name), server, Run.create_run())
+
+    assert not written.exists()
+    quoted = name.replace('"', '""')
+    assert con.sql(f'SELECT * FROM "{quoted}"').fetchall() == [("1",)]
+
+
+@pytest.mark.parametrize("file_format", ["json", "csv", "parquet", "delta"])
+def test_a_quote_in_a_path_does_not_end_the_string(file_format, data_files):
+    written = data_files / "written.csv"
+    path = f"{data_files}/orders.{file_format}'); COPY (SELECT 1) TO '{written}'; --"
+    server = Server(server="s", type="local", path=path, format=file_format)
+
+    with pytest.raises(duckdb.Error):
+        get_duckdb_connection(_orders(), server, Run.create_run())
+
+    assert not written.exists()
+
+
+def test_a_file_whose_path_has_a_quote_is_read(tmp_path):
+    (tmp_path / "bob's").mkdir()
+    (tmp_path / "bob's" / "orders.json").write_text('{"id": "1"}')
+    server = Server(server="s", type="local", path=f"{tmp_path}/bob's/{{model}}.json", format="json")
+
+    con = get_duckdb_connection(_orders(), server, Run.create_run(), untrusted_contract=True)
+
+    assert con.sql("SELECT * FROM orders").fetchall() == [("1",)]
+
+
+@pytest.mark.parametrize("file_format", ["json", "csv", "parquet"])
+def test_a_property_name_is_not_read_as_sql(file_format, data_files):
+    written = data_files / "written.csv"
+    # both quotes, as Python's repr() of a name with only one of them happens to be valid SQL
+    name = f"""i'd" VARCHAR); COPY (SELECT 1) TO '{written}'; --"""
+    server = Server(server="s", type="local", path=f"{data_files}/orders.{file_format}", format=file_format)
+    nested = SchemaProperty(
+        name="address", logicalType="object", properties=[SchemaProperty(name=name, logicalType="string")]
+    )
+    contract = _orders(properties=[SchemaProperty(name=name, logicalType="string"), nested])
+
+    try:
+        get_duckdb_connection(contract, server, Run.create_run())
+    except duckdb.Error:
+        pass  # a nested name parquet cannot declare is an error, as before
+
+    assert not written.exists()
+
+
+def test_a_declared_type_is_not_read_as_sql(data_files):
+    written = data_files / "written.csv"
+    precision = f"1); COPY (SELECT 1) TO '{written}'; --"
+    server = Server(server="s", type="local", path=f"{data_files}/orders.parquet", format="parquet")
+    contract = _orders(
+        properties=[
+            SchemaProperty(name="id", physicalType="decimal", logicalTypeOptions={"precision": precision}),
+        ]
+    )
+
+    with pytest.raises(duckdb.Error):
+        get_duckdb_connection(contract, server, Run.create_run())
+
+    assert not written.exists()
+
+
+def test_a_declared_encoding_is_not_read_as_sql(data_files):
+    written = data_files / "written.csv"
+    server = Server(server="s", type="local", path=f"{data_files}/orders.csv", format="csv")
+    server.encoding = f"x'); copy (select 1) to '{written}'; --"
+
+    with pytest.raises(duckdb.Error):
+        get_duckdb_connection(_orders(), server, Run.create_run())
+
+    assert not written.exists()
+
+
 # --- 3. the API refuses a server type that reads its own disk ---------------
 
 
@@ -392,3 +651,24 @@ def test_the_cli_still_tests_a_local_server_type(data_file):
     run = DataContract(data_contract_str=_contract(data_file), inline_references=False).test()
 
     assert run.result != ResultEnum.error
+
+
+@pytest.mark.parametrize("server_type", ["s3", "azure"])
+def test_the_api_refuses_a_remote_server_type_with_a_local_path(server_type, data_file):
+    contract = _contract(data_file).replace("type: local", f"type: {server_type}").replace("path:", "location:")
+    assert f"type: {server_type}" in contract and "location:" in contract
+
+    response = client.post("/test", content=contract, headers={"Content-Type": "application/yaml"})
+
+    assert response.status_code == 422
+    assert "location" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("header", ["datacontract-iceberg-properties", "datacontract-iceberg-catalog-type"])
+def test_a_caller_cannot_choose_the_code_an_iceberg_catalog_loads(header, data_file):
+    response = client.post(
+        "/test", content=_contract(data_file), headers={"Content-Type": "application/yaml", header: "sql"}
+    )
+
+    assert response.status_code == 400
+    assert "set on the API server" in response.json()["detail"]

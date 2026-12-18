@@ -143,15 +143,17 @@ Securing the API is highly recommended. Data contract tests may otherwise be sub
 
 A data contract carries SQL and names the hosts to connect to, so a contract that arrives over HTTP is treated as untrusted input, whether or not the API key is set:
 
-- a `quality.type: sql` rule must be a **read-only query** — DDL, DML, `COPY`, `ATTACH` and the like are reported as a failed check instead of being executed;
+- a `quality.type: sql` rule must be a **read-only query** — DDL, DML, `COPY`, `ATTACH` and the like are reported as a failed check instead of being executed; a row filter sent with the request must be read-only as well;
 - a credential held in the server's environment is **never sent to a host the contract names** (see [Configuration](./configuration.md)), nor to one a request header names, such as `datacontract-snowflake-host`;
 - options that name a **file on the server's disk** or the **server's own identity**, such as `datacontract-snowflake-private-key-file` or `datacontract-snowflake-workload-identity-provider`, are refused as headers; send the key itself instead of its path (e.g. `datacontract-snowflake-private-key`);
+- options that choose the **code that connects** are the operator's: `datacontract-iceberg-catalog-type` and `datacontract-iceberg-properties` are refused as headers, and a SQL Server `driver` from the contract or a header must be a Microsoft `ODBC Driver <version> for SQL Server`;
 - a `publish_url` may only point at the **Entropy Data platform or the host set via `ENTROPY_DATA_HOST`** on the server — per-request `entropy-data-host` headers do not widen this, and other hosts are refused;
 - `authoritativeDefinitions` are **only resolved against the Entropy Data platform or the host set via `ENTROPY_DATA_HOST`** on the server — per-request `entropy-data-host` headers do not widen this; a URL on any other host, or a reference to a local file, is refused, and a failed lookup reports only the URL, never what the host answered. An API key goes only to the host it belongs to — the server's `ENTROPY_DATA_API_KEY` to exactly `ENTROPY_DATA_HOST`, an `entropy-data-api-key` sent to `/test` to that request's `entropy-data-host`, with all Entropy Data domains counting as one host;
 - `servers[].type: local` is **refused**, so a caller cannot read the files of the machine running the API;
 - an `api` server's requests **may not reach a private network address**, so a caller cannot read or write services in the server's own network; proxies and CA bundles from the environment (`HTTPS_PROXY`, `REQUESTS_CA_BUNDLE`) are not used for them;
 - a `${VAR}` reference in the contract resolves **only from the variables the operator allow-listed**, so a posted contract cannot read the server's environment;
-- for a file-based server type (`s3`, `gcs`, `azure`), the DuckDB connection is **confined to the data locations the contract declares**.
+- for a file-based server type (`s3`, `gcs`, `azure`), the `location` must be a **URL of that storage**, and the DuckDB connection is **confined to the data locations the contract declares**;
+- for `iceberg`, `kafka` and `mysql`, the DuckDB connection **cannot read files or reach other hosts** once the data is loaded or attached.
 
 If the deployment serves its own files on purpose — the data mounted next to the API in the same container, say — allow it explicitly:
 

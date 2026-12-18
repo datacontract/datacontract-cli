@@ -443,8 +443,9 @@ AUTHENTICATION_RESPONSES: dict[int | str, dict] = {
 
 _CONFIG_HEADER_PREFIX = "datacontract-"
 
-# Options naming a file or folder on the server's disk, or the server's own workload identity: the operator's
-# to choose, never the caller's, or a caller could have the server log in as the operator to a host of their choosing.
+# Options naming a file or folder on the server's disk, the server's own workload identity, or the code that
+# connects: the operator's to choose, never the caller's, or a caller could have the server log in as the operator
+# to a host of their choosing.
 _SERVER_ONLY_OPTIONS = frozenset(
     {
         "DATACONTRACT_CUSTOM_QUALITY_CHECKS",
@@ -457,6 +458,9 @@ _SERVER_ONLY_OPTIONS = frozenset(
         "DATACONTRACT_DATABRICKS_PROFILE",
         "DATACONTRACT_ORACLE_CLIENT_DIR",
         "DATACONTRACT_DUCKDB_DATABASE",
+        # pyiceberg's catalog implementations read local files (sql), and its properties name Python classes to load
+        "DATACONTRACT_ICEBERG_CATALOG_TYPE",
+        "DATACONTRACT_ICEBERG_PROPERTIES",
     }
 )
 
@@ -552,6 +556,11 @@ _ENVIRONMENT_CREDENTIAL_TARGETS: dict[str, tuple[str, str | None, tuple[str, ...
         "databricks_server_hostname",
         ("databricks_token", "databricks_client_secret", "databricks_profile"),
     ),
+    "iceberg": (
+        "catalogUrl",
+        "iceberg_catalog_url",
+        ("iceberg_credential", "iceberg_token", "iceberg_properties"),
+    ),
     # Kafka's broker host is always the contract's `server.host` (no environment
     # option pins it), so an environment-held SASL password can never be paired
     # with a posted contract safely -- host_field is None, so it is always rejected.
@@ -621,11 +630,15 @@ def _reject_local_server_type(body: str, server_name: str | None, config) -> Non
     name -- and the result would tell them what is in it.
     """
     from datacontract.config import Config
+    from datacontract.engines.ibis.connections.duckdb_connection import check_remote_location
 
     if _local_files_allowed():
         return
     server = _selected_server(body, server_name, Config.resolve(config))
-    if server is None or server.type not in _LOCAL_SERVER_TYPES:
+    if server is None:
+        return
+    check_remote_location(server)
+    if server.type not in _LOCAL_SERVER_TYPES:
         return
     raise HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
