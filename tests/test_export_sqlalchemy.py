@@ -6,6 +6,8 @@ from open_data_contract_standard.model import Description, OpenDataContractStand
 
 import datacontract.export.sqlalchemy_exporter as conv
 
+INJECTED_IDENTIFIER = 'x:\n    pass\n__import__("os").system("id")\nclass y'
+
 
 # These tests would be easier if AST nodes were comparable.
 # Current string comparisons are very brittle.
@@ -130,3 +132,53 @@ def test_model_description_export():
             """
         ).strip()
     )
+    compile(result, "<generated SQLAlchemy model>", "exec")
+
+
+def test_names_that_are_not_python_identifiers_keep_their_column_name():
+    schema = SchemaObject(
+        name="order-items",
+        properties=[
+            SchemaProperty(name="order-id", logicalType="string", required=True),
+            SchemaProperty(name="from", logicalType="string"),
+        ],
+    )
+    ast_class = conv.generate_model_class("order-items", schema)
+    assert (
+        ast.unparse(ast_class)
+        == dedent(
+            """
+    class Order_items(Base):
+        __tablename__ = 'order-items'
+        __table_args__ = {'comment': None, 'schema': None}
+        order_id = Column('order-id', String(None), nullable=False, comment=None, primary_key=None)
+        from_ = Column('from', String(None), nullable=True, comment=None, primary_key=None)
+    """
+        ).strip()
+    )
+
+
+@pytest.mark.parametrize(("schema_name", "field_name"), [(INJECTED_IDENTIFIER, "f"), ("orders", INJECTED_IDENTIFIER)])
+def test_names_cannot_add_code(schema_name, field_name):
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        schema=[SchemaObject(name=schema_name, properties=[SchemaProperty(name=field_name, logicalType="string")])],
+    )
+    module = ast.parse(conv.to_sqlalchemy_model_str(contract))
+    assert [type(node) for node in module.body[-1].body] == [ast.Assign, ast.Assign, ast.Assign]
+
+
+def test_names_that_become_the_same_identifier_stay_apart():
+    schema = SchemaObject(
+        name="orders",
+        properties=[
+            SchemaProperty(name="order-id", logicalType="string", required=True),
+            SchemaProperty(name="order_id", logicalType="integer", required=True),
+        ],
+    )
+
+    model = ast.unparse(conv.generate_model_class("orders", schema))
+
+    assert "order_id = Column('order-id', String" in model
+    assert "order_id_2 = Column('order_id', Integer" in model
