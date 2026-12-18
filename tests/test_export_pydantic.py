@@ -417,3 +417,27 @@ def test_names_cannot_add_code(schema_name, field_name):
     module = ast.parse(conv.to_pydantic_model_str(contract))
     assert [type(node) for node in module.body] == [ast.Import, ast.ClassDef]
     assert [type(node) for node in module.body[1].body] == [ast.AnnAssign]
+
+
+def test_names_that_become_the_same_identifier_stay_apart():
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        schema=[
+            SchemaObject(
+                name=name,
+                properties=[
+                    SchemaProperty(name="order-id", logicalType="string", required=True),
+                    SchemaProperty(name="order_id", logicalType="integer", required=True),
+                ],
+            )
+            for name in ("order-items", "order_items")
+        ],
+    )
+
+    namespace = {}
+    exec(conv.to_pydantic_model_str(contract), namespace)
+
+    for model in ("Order_items", "Order_items_2"):
+        item = namespace[model].model_validate({"order-id": "a", "order_id": 1})
+        assert (item.order_id, item.order_id_2) == ("a", 1)

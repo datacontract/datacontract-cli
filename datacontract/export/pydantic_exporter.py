@@ -5,7 +5,7 @@ from typing import Optional
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty
 
 from datacontract.export.exporter import Exporter
-from datacontract.export.python_identifier import python_identifier
+from datacontract.export.python_identifier import python_identifier, unique_identifier
 from datacontract.model.enum_values import get_enum_values
 from datacontract.model.map_type import get_map_key, get_map_value
 
@@ -34,6 +34,9 @@ def to_pydantic_model_str(contract: OpenDataContractStandard) -> str:
     if contract.schema_:
         for schema_obj in contract.schema_:
             classdefs.append(generate_model_class(schema_obj.name, schema_obj))
+    taken: set[str] = set()
+    for classdef in classdefs:
+        classdef.name = unique_identifier(classdef.name, taken)
 
     desc_str = _get_description_str(contract.description)
     documentation = [ast.Expr(ast.Constant(desc_str))] if desc_str else []
@@ -233,8 +236,9 @@ def is_simple_field(prop: SchemaProperty) -> bool:
 def field_definitions(properties: list[SchemaProperty]) -> tuple[list[ast.Expr], list[ast.ClassDef]]:
     annotations = []
     classes = []
+    taken: set[str] = set()
     for prop in properties:
-        field_name = python_identifier(prop.name)
+        field_name = unique_identifier(python_identifier(prop.name), taken)
         (ann, new_class) = type_annotation(field_name, prop)
         annotations.append(
             ast.AnnAssign(

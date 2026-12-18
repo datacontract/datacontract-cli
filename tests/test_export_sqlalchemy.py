@@ -167,3 +167,18 @@ def test_names_cannot_add_code(schema_name, field_name):
     )
     module = ast.parse(conv.to_sqlalchemy_model_str(contract))
     assert [type(node) for node in module.body[-1].body] == [ast.Assign, ast.Assign, ast.Assign]
+
+
+def test_names_that_become_the_same_identifier_stay_apart():
+    schema = SchemaObject(
+        name="orders",
+        properties=[
+            SchemaProperty(name="order-id", logicalType="string", required=True),
+            SchemaProperty(name="order_id", logicalType="integer", required=True),
+        ],
+    )
+
+    model = ast.unparse(conv.generate_model_class("orders", schema))
+
+    assert "order_id = Column('order-id', String" in model
+    assert "order_id_2 = Column('order_id', Integer" in model

@@ -5,7 +5,7 @@ from typing import List, Optional
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty, Server
 
 from datacontract.export.exporter import Exporter, _determine_sql_server_type
-from datacontract.export.python_identifier import python_identifier
+from datacontract.export.python_identifier import python_identifier, unique_identifier
 
 
 class SQLAlchemyExporter(Exporter):
@@ -46,6 +46,9 @@ def to_sqlalchemy_model_str(odcs: OpenDataContractStandard, sql_server_type: str
     if odcs.schema_:
         for schema_obj in odcs.schema_:
             classdefs.append(generate_model_class(schema_obj.name, schema_obj, server_obj, sql_server_type))
+    taken: set[str] = set()
+    for classdef in classdefs:
+        classdef.name = unique_identifier(classdef.name, taken)
 
     description_str = None
     if odcs.description:
@@ -183,8 +186,9 @@ def is_simple_field(prop: SchemaProperty) -> bool:
 def field_definitions(properties: List[SchemaProperty]) -> tuple[list[ast.Expr], list[ast.ClassDef]]:
     annotations: list[ast.Expr] = []
     classes: list[typing.Any] = []
+    taken: set[str] = set()
     for prop in properties:
-        field_name = python_identifier(prop.name)
+        field_name = unique_identifier(python_identifier(prop.name), taken)
         (ann, new_class) = column_assignment(field_name, prop)
         annotations.append(ast.Assign(targets=[ast.Name(id=field_name, ctx=ast.Store())], value=ann, lineno=0))
     return (annotations, classes)
