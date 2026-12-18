@@ -1,3 +1,5 @@
+import json
+import re
 from typing import List, Optional, Union
 
 import yaml
@@ -6,6 +8,8 @@ from open_data_contract_standard.model import Description, OpenDataContractStand
 from datacontract.export.exporter import Exporter, _check_schema_name_for_export
 from datacontract.export.sql_type_converter import convert_to_sql_type
 from datacontract.integration.dbt_test_mapping import field_to_data_tests
+
+_DBT_BARE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 def _get_description_str(description: Union[str, Description, None]) -> Optional[str]:
@@ -72,16 +76,19 @@ def to_dbt_models_yaml(odcs: OpenDataContractStandard, server: str = None) -> st
 
 
 def to_dbt_staging_sql(odcs: OpenDataContractStandard, model_name: str, model_value: SchemaObject) -> str:
-    contract_id = odcs.id
+    contract_id = json.dumps(odcs.id, ensure_ascii=False)
+    source_model = json.dumps(model_name, ensure_ascii=False)
     columns = []
     if model_value.properties:
         for prop in model_value.properties:
-            # TODO escape SQL reserved key words, probably dependent on server type
-            columns.append(prop.name)
+            column = prop.name
+            if not _DBT_BARE_IDENTIFIER.fullmatch(column):
+                column = f"{{{{ adapter.quote({json.dumps(column, ensure_ascii=False)}) }}}}"
+            columns.append(column)
     return f"""
     select
         {", ".join(columns)}
-    from {{{{ source('{contract_id}', '{model_name}') }}}}
+    from {{{{ source({contract_id}, {source_model}) }}}}
 """
 
 
