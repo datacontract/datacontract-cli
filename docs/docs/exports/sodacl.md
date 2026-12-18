@@ -1,5 +1,5 @@
 ---
-sidebar_position: 25
+sidebar_position: 26
 title: "Export: SodaCL"
 description: "Export a data contract to SodaCL checks."
 ---

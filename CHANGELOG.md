@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `datacontract export confluence`: export a data contract to a Confluence page in the Confluence Storage Format (#837)
+
 ### Changed
 - `datacontract api` requires an API key
   - **breaking:** the server does not start unless `DATACONTRACT_CLI_API_KEY` is set, and every request needs the `x-api-key` header

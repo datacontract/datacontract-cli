@@ -1,5 +1,5 @@
 ---
-sidebar_position: 20
+sidebar_position: 21
 title: "Export: ODCS"
 description: "Export a data contract to the Open Data Contract Standard (ODCS) format."
 ---

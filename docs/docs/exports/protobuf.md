@@ -1,5 +1,5 @@
 ---
-sidebar_position: 22
+sidebar_position: 23
 title: "Export: Protobuf"
 description: "Export a data contract to a Protobuf schema."
 ---

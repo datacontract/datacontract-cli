@@ -1,5 +1,5 @@
 ---
-sidebar_position: 11
+sidebar_position: 12
 title: "Export: DQX"
 description: "Export a data contract to Databricks DQX checks."
 ---

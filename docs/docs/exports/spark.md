@@ -1,5 +1,5 @@
 ---
-sidebar_position: 26
+sidebar_position: 27
 title: "Export: Spark"
 description: "Export a data contract to a Spark StructType schema."
 ---

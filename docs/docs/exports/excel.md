@@ -1,5 +1,5 @@
 ---
-sidebar_position: 12
+sidebar_position: 13
 title: "Export: Excel"
 description: "Export a data contract to an ODCS Excel template."
 ---

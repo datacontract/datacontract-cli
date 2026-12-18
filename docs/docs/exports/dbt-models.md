@@ -1,5 +1,5 @@
 ---
-sidebar_position: 7
+sidebar_position: 8
 title: "Export: dbt Models"
 description: "Export a data contract to dbt model schema YAML."
 ---

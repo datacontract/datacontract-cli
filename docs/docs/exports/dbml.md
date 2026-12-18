@@ -1,5 +1,5 @@
 ---
-sidebar_position: 6
+sidebar_position: 7
 title: "Export: DBML"
 description: "Export a data contract to DBML (Database Markup Language) for diagrams and documentation."
 ---

@@ -1,5 +1,5 @@
 ---
-sidebar_position: 19
+sidebar_position: 20
 title: "Export: Mermaid"
 description: "Export a data contract to a Mermaid diagram."
 ---

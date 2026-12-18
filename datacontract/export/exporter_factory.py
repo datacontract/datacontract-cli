@@ -141,6 +141,12 @@ exporter_factory.register_lazy_exporter(
 )
 
 exporter_factory.register_lazy_exporter(
+    name=ExportFormat.confluence,
+    module_path="datacontract.export.confluence_exporter",
+    class_name="ConfluenceExporter",
+)
+
+exporter_factory.register_lazy_exporter(
     name=ExportFormat.protobuf,
     module_path="datacontract.export.protobuf_exporter",
     class_name="ProtoBufExporter",

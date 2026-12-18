@@ -39,6 +39,7 @@ EXPORTS = {
     # triples non-deterministically, so a regenerated example would churn on
     # every run. exports/rdf.md keeps a committed, hand-checked example.
     "markdown": ("datacontract export markdown orders.odcs.yaml --output orders.md", "markdown", 54),
+    "confluence": ("datacontract export confluence orders.odcs.yaml --output orders.xhtml", "xml", 44),
     "mermaid": ("datacontract export mermaid orders.odcs.yaml", "mermaid", None),
     "bigquery": (
         "datacontract export bigquery orders.odcs.yaml --schema-name orders --server bigquery --output orders.bigquery.json",
