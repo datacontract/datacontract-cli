@@ -52,8 +52,8 @@ def test_lint_custom_schema_resolves_same_document_references(tmp_path):
         json.dumps(
             {
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "$defs": {"activeStatus": {"const": "active"}},
-                "properties": {"status": {"$ref": "#/$defs/activeStatus"}},
+                "$defs": {"draftStatus": {"const": "draft"}},
+                "properties": {"status": {"$ref": "#/$defs/draftStatus"}},
             }
         )
     )
