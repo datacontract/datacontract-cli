@@ -9,7 +9,6 @@ from datacontract.export.exporter import Exporter, _check_schema_name_for_export
 from datacontract.export.sql_type_converter import convert_to_sql_type
 from datacontract.integration.dbt_test_mapping import field_to_data_tests
 
-
 _DBT_BARE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 

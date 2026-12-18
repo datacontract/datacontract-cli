@@ -58,16 +58,19 @@ def test_to_dbt_staging_quotes_hostile_property_names():
     source = mock.Mock(return_value='"safe_source"')
     config = mock.Mock()
 
-    rendered = jinja2.Template(generated).render(adapter=adapter, source=source, config=config)
+    rendered = jinja2.Template(generated, keep_trailing_newline=True).render(adapter=adapter, source=source, config=config)
 
     adapter.quote.assert_called_once_with(hostile_name)
     source.assert_called_once_with("orders-unit-test", "orders")
     config.assert_not_called()
-    assert rendered == """
+    assert (
+        rendered
+        == """
     select
         order_id, "hostile_name"
     from "safe_source"
 """
+    )
 
 
 def test_to_dbt_staging_escapes_hostile_source_names():
@@ -83,13 +86,16 @@ def test_to_dbt_staging_escapes_hostile_source_names():
     source = mock.Mock(return_value='"safe_source"')
     config = mock.Mock()
 
-    rendered = jinja2.Template(generated).render(adapter=adapter, source=source, config=config)
+    rendered = jinja2.Template(generated, keep_trailing_newline=True).render(adapter=adapter, source=source, config=config)
 
     adapter.quote.assert_not_called()
     source.assert_called_once_with(contract_id, model_name)
     config.assert_not_called()
-    assert rendered == """
+    assert (
+        rendered
+        == """
     select
         order_id
     from "safe_source"
 """
+    )
