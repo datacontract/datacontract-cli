@@ -120,6 +120,7 @@ def execute_ibis_checks(
     model_filters: Optional[dict[str, str]] = None,
     config=None,
     untrusted_contract: bool = False,
+    allow_unsafe_duckdb_external_access: bool = False,
 ):
     if data_contract is None:
         run.log_warn("Cannot run the checks, as the data contract is invalid")
@@ -139,7 +140,15 @@ def execute_ibis_checks(
     run.log_info("Running checks with ibis")
     try:
         con = connect_ibis(
-            run, data_contract, server, spark, duckdb_connection, schema_name, config, untrusted_contract
+            run,
+            data_contract,
+            server,
+            spark,
+            duckdb_connection,
+            schema_name,
+            config,
+            untrusted_contract,
+            allow_unsafe_duckdb_external_access=allow_unsafe_duckdb_external_access,
         )
     except DataContractException:
         raise

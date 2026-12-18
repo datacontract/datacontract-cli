@@ -1,5 +1,5 @@
-"""A data contract carries SQL, so a contract the caller did not write must not
-be able to reach the machine that runs it.
+"""A data contract carries SQL, so DuckDB-backed tests must not let it reach
+undeclared files on the machine that runs it.
 
 Two independent controls, tested here:
   1. custom SQL must be a read-only query -- for every data source
@@ -344,22 +344,38 @@ def test_an_untrusted_contract_cannot_read_another_file(data_file, secret_file):
     assert "Permission Error" in run.model_dump_json(), "duckdb should be the one refusing it"
 
 
-def test_a_trusted_contract_reads_the_file_the_user_named(data_file, secret_file):
-    """The counterpart: on the command line the file is the user's own, so the
-    sandbox is not applied and the same query runs. This is what makes the
-    assertion above a real result rather than a broken query."""
+@pytest.mark.parametrize("caller_provided_connection", [False, True])
+def test_a_cli_contract_cannot_read_another_file(data_file, secret_file, caller_provided_connection):
+    con = duckdb.connect() if caller_provided_connection else None
+    try:
+        run = DataContract(
+            data_contract_str=_contract(data_file, f"SELECT content FROM read_text('{secret_file}')"),
+            inline_references=False,
+            duckdb_connection=con,
+        ).test()
+    finally:
+        if con is not None:
+            con.close()
+
+    assert "super-secret-value" not in run.model_dump_json()
+    assert "Permission Error" in run.model_dump_json()
+
+
+def test_an_operator_can_allow_unsafe_duckdb_external_access(data_file, secret_file):
     run = DataContract(
         data_contract_str=_contract(data_file, f"SELECT content FROM read_text('{secret_file}')"),
         inline_references=False,
+        allow_unsafe_duckdb_external_access=True,
     ).test()
 
     assert "super-secret-value" in run.model_dump_json()
 
 
-def test_an_untrusted_contract_still_reads_its_own_data(data_file):
+@pytest.mark.parametrize("untrusted_contract", [False, True])
+def test_a_confined_contract_still_reads_its_own_data(data_file, untrusted_contract):
     run = DataContract(
         data_contract_str=_contract(data_file, "SELECT count(*) FROM orders", must_be=1),
-        untrusted_contract=True,
+        untrusted_contract=untrusted_contract,
         inline_references=False,
     ).test()
 
@@ -479,13 +495,13 @@ schema:
         ("s3", "{{model}}"),
     ],
 )
-def test_an_untrusted_remote_server_cannot_point_at_a_local_file(server_type, location, secret_file):
+def test_a_confined_remote_server_cannot_point_at_a_local_file(server_type, location, secret_file):
     """Its location is the one place the sandbox lets the contract read, so it must not be a local path."""
     location = location.format(path=secret_file)
     server = Server(server="production", type=server_type, location=location, format="csv")
 
     with pytest.raises(DataContractException, match="location"):
-        get_duckdb_connection(_orders(), server, Run.create_run(), untrusted_contract=True)
+        get_duckdb_connection(_orders(), server, Run.create_run())
 
 
 @pytest.mark.parametrize(
@@ -679,8 +695,7 @@ def test_a_caller_cannot_opt_themselves_in(data_file):
 
 
 def test_the_cli_still_tests_a_local_server_type(data_file):
-    """The guard is about contracts arriving over HTTP; a file the user names on
-    the command line is theirs to read."""
+    """The sandbox allows the declared data file while refusing undeclared paths."""
     run = DataContract(data_contract_str=_contract(data_file), inline_references=False).test()
 
     assert run.result != ResultEnum.error

@@ -77,6 +77,13 @@ def ci(
         bool,
         typer.Option(help="SSL verification when publishing the data contract."),
     ] = True,
+    allow_unsafe_duckdb_external_access: Annotated[
+        bool,
+        typer.Option(
+            help="Allow DuckDB quality SQL unrestricted file and network access. "
+            "Use only with contracts you fully trust."
+        ),
+    ] = False,
     custom_quality_checks: custom_quality_checks_option = None,
     inline_references: inline_references_option = True,
     debug: debug_option = None,
@@ -122,6 +129,7 @@ def ci(
             ssl_verification=ssl_verification,
             inline_references=inline_references,
             metadata_only=metadata_only,
+            allow_unsafe_duckdb_external_access=allow_unsafe_duckdb_external_access,
         ).test()
         results.append((location, run))
         write_ci_output(run, location, json_mode=json_output)

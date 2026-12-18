@@ -116,6 +116,7 @@ class DataContract:
         allowed_variables: list[str] | None = None,
         allow_private_network: bool = False,
         config: "Config | dict[str, str] | None" = None,
+        allow_unsafe_duckdb_external_access: bool = False,
     ):
         self._data_contract_file = data_contract_file
         self._data_contract_str = data_contract_str
@@ -149,6 +150,9 @@ class DataContract:
         # Whether an untrusted contract's API requests may reach private network addresses.
         self._allow_private_network = allow_private_network
         self._config = Config.resolve(config)
+        # DuckDB can read host files from otherwise read-only quality SQL. Keep
+        # that access confined unless the operator explicitly accepts the risk.
+        self._allow_unsafe_duckdb_external_access = allow_unsafe_duckdb_external_access
 
     @classmethod
     def init(cls, template: typing.Optional[str], schema: typing.Optional[str] = None) -> OpenDataContractStandard:
@@ -264,6 +268,7 @@ class DataContract:
                 untrusted_contract=self._untrusted_contract,
                 allowed_variables=self._allowed_variables,
                 allow_private_network=self._allow_private_network,
+                allow_unsafe_duckdb_external_access=self._allow_unsafe_duckdb_external_access,
             )
 
         except DataContractException as e:

@@ -65,6 +65,7 @@ def execute_data_contract_test(
     untrusted_contract: bool = False,
     allowed_variables: list[str] | None = None,
     allow_private_network: bool = False,
+    allow_unsafe_duckdb_external_access: bool = False,
 ):
     config = Config.resolve(config)
     # An untrusted contract reads only the allow-listed variables.
@@ -237,6 +238,7 @@ def execute_data_contract_test(
         model_filters=model_filters,
         config=config,
         untrusted_contract=untrusted_contract,
+        allow_unsafe_duckdb_external_access=allow_unsafe_duckdb_external_access,
     )
 
 

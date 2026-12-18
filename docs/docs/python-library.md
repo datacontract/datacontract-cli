@@ -54,6 +54,7 @@ DataContract(
     publish_url="https://api.entropy-data.com/api/test-results",
     inline_references=True,
     include_failed_samples=False,
+    allow_unsafe_duckdb_external_access=False,
 )
 ```
 
@@ -70,6 +71,7 @@ DataContract(
 | `publish_url` | URL to publish test results to. |
 | `inline_references` | Resolve external references (default `True`). |
 | `include_failed_samples` | Collect a sample of failing rows (default `False`). |
+| `allow_unsafe_duckdb_external_access` | Allow unrestricted DuckDB file and network access for fully trusted contracts (default `False`). |
 | `config` | Credentials and connection options, as a `Config` object or dict (see [Credentials](#credentials)). |
 
 ## Lint a data contract

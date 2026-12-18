@@ -57,6 +57,7 @@ def connect_ibis(
     schema_name: str = "all",
     config: Config | None = None,
     untrusted_contract: bool = False,
+    allow_unsafe_duckdb_external_access: bool = False,
 ) -> "ibis.BaseBackend | None":
     """Return a connected ibis backend, or ``None`` if the server is unsupported.
 
@@ -81,12 +82,13 @@ def connect_ibis(
             schema_name=schema_name,
             config=config,
             untrusted_contract=untrusted_contract,
+            allow_unsafe_duckdb_external_access=allow_unsafe_duckdb_external_access,
         )
         return ibis.duckdb.from_connection(con)
 
     if server_type == "duckdb":
         con = _connect_duckdb_database(ibis, server, run, config)
-        if untrusted_contract and con is not None:
+        if not allow_unsafe_duckdb_external_access and con is not None:
             restrict_to_paths(con.con, [])
         return con
 
@@ -95,7 +97,7 @@ def connect_ibis(
 
         run.log_info(f"Connecting to iceberg catalog {server.catalogUrl} via duckdb")
         con = read_iceberg_tables(data_contract, server, run, duckdb_connection, schema_name=schema_name, config=config)
-        if untrusted_contract and duckdb_connection is None:
+        if not allow_unsafe_duckdb_external_access:
             restrict_to_paths(con, [])
         return ibis.duckdb.from_connection(con)
 
@@ -104,7 +106,7 @@ def connect_ibis(
 
         run.log_info(f"Connecting to kafka {server.format} via duckdb")
         con = read_kafka_topic(data_contract, server, run, config, duckdb_connection)
-        if untrusted_contract and duckdb_connection is None:
+        if not allow_unsafe_duckdb_external_access:
             restrict_to_paths(con, [])
         return ibis.duckdb.from_connection(con)
 
@@ -169,7 +171,7 @@ def connect_ibis(
         return con
 
     if server_type == "mysql":
-        return _connect_mysql_via_duckdb(ibis, server, run, config, untrusted_contract)
+        return _connect_mysql_via_duckdb(ibis, server, run, config, allow_unsafe_duckdb_external_access)
 
     if server_type == "snowflake":
         return ibis.snowflake.connect(**_snowflake_connection_kwargs(server, run, config))
@@ -631,7 +633,9 @@ def _connect_duckdb_database(ibis, server: Server, run: Run, config: Config):
     return con
 
 
-def _connect_mysql_via_duckdb(ibis, server: Server, run: Run, config: Config, untrusted_contract: bool):
+def _connect_mysql_via_duckdb(
+    ibis, server: Server, run: Run, config: Config, allow_unsafe_duckdb_external_access: bool
+):
     """Connect to MySQL through DuckDB's ``mysql`` extension.
 
     ibis's native MySQL backend requires ``mysqlclient`` (a C extension with no
@@ -660,7 +664,7 @@ def _connect_mysql_via_duckdb(ibis, server: Server, run: Run, config: Config, un
     _attach_mysql(con, host, port, user, password, database, config.get_connect_timeout())
     _use_attached_database(con, "mysqldb", database)
 
-    if untrusted_contract:
+    if not allow_unsafe_duckdb_external_access:
         restrict_to_paths(con, [])
 
     return ibis.duckdb.from_connection(con)

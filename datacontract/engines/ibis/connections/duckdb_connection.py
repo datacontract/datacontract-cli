@@ -67,13 +67,13 @@ def get_duckdb_connection(
     schema_name: str = "all",
     config: Config | None = None,
     untrusted_contract: bool = False,
+    allow_unsafe_duckdb_external_access: bool = False,
 ) -> "duckdb.DuckDBPyConnection":
     duckdb = _import_duckdb()
     config = Config.resolve(config)
-    if untrusted_contract:
+    if not allow_unsafe_duckdb_external_access:
         check_remote_location(server)
-    own_connection = duckdb_connection is None
-    if own_connection:
+    if duckdb_connection is None:
         con = duckdb.connect(database=":memory:")
     else:
         con = duckdb_connection
@@ -108,11 +108,11 @@ def get_duckdb_connection(
         _load_extension(con, "excel", "xlsx")
 
     model_paths = _model_paths(data_contract, path, schema_name)
-    if untrusted_contract and own_connection:
+    if not allow_unsafe_duckdb_external_access:
         # After the extensions are loaded and the secrets created -- both need
         # access the sandbox takes away -- and before any contract-supplied SQL
-        # can run. Not applied to a connection the caller handed us: that one is
-        # theirs to configure.
+        # can run. Caller-provided connections follow the same safe default;
+        # unrestricted access requires the explicit operator opt-in.
         restrict_to_paths(con, model_paths)
 
     if data_contract.schema_:

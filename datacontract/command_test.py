@@ -198,6 +198,13 @@ def test(
         bool,
         typer.Option(help="SSL verification when publishing the data contract."),
     ] = True,
+    allow_unsafe_duckdb_external_access: Annotated[
+        bool,
+        typer.Option(
+            help="Allow DuckDB quality SQL unrestricted file and network access. "
+            "Use only with contracts you fully trust."
+        ),
+    ] = False,
     custom_quality_checks: custom_quality_checks_option = None,
     inline_references: inline_references_option = True,
     debug: debug_option = None,
@@ -263,6 +270,7 @@ def test(
             filters=parsed_filters,
             metadata_only=metadata_only,
             dry_run=dry_run,
+            allow_unsafe_duckdb_external_access=allow_unsafe_duckdb_external_access,
         ).test()
         try:
             write_test_result(run, console, output_format, output, data_contract, logs=logs)

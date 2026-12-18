@@ -53,6 +53,9 @@ def captured_statements(monkeypatch):
         def execute(self, sql, parameters=None):
             statements.append((sql, parameters))
 
+        def sql(self, sql):
+            statements.append((sql, None))
+
     monkeypatch.setattr(duckdb, "connect", lambda: FakeConnection())
     monkeypatch.setattr(
         "datacontract.engines.ibis.connections.duckdb_connection._load_extension", lambda con, ext, name: None
@@ -65,9 +68,9 @@ def _server():
     return Server(server="mysql", type="mysql", host="contract-host", port=3307, database="contract_db")
 
 
-def _connect():
+def _connect(**kwargs):
     data_contract = OpenDataContractStandard(apiVersion="v3.0.2", kind="DataContract", id="test", version="1.0.0")
-    return connect_ibis(Run.create_run(), data_contract=data_contract, server=_server())
+    return connect_ibis(Run.create_run(), data_contract=data_contract, server=_server(), **kwargs)
 
 
 def _connection_parameters(statements):
@@ -88,6 +91,18 @@ def test_env_variables_override_the_contract_server_details(env, captured_statem
     _connect()
 
     assert _connection_parameters(captured_statements) == ["env-host", 3308, "reader", "secret", "env_db"]
+
+
+def test_duckdb_external_access_is_disabled_by_default(env, captured_statements):
+    _connect()
+
+    assert ("SET enable_external_access = false", None) in captured_statements
+
+
+def test_an_operator_can_allow_unsafe_duckdb_external_access(env, captured_statements):
+    _connect(allow_unsafe_duckdb_external_access=True)
+
+    assert ("SET enable_external_access = false", None) not in captured_statements
 
 
 @pytest.mark.parametrize("database", ["shop host=other-host", "shop ssl_mode=disabled", "shop unknown_option=1"])
