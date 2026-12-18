@@ -214,9 +214,9 @@ def _require_schema_url(schema: str | None) -> str | None:
     """Reject anything that is not an http(s) URL.
 
     The parameter is documented as a URL, but `fetch_schema` falls through to the
-    filesystem for anything else — so without this an unauthenticated caller could
-    have the server open its own files, and tell existing paths from missing ones
-    by the error it got back.
+    filesystem for anything else — so without this a caller could have the server
+    open its own files, and tell existing paths from missing ones by the error it
+    got back.
     """
     if schema is None:
         return None
@@ -246,12 +246,9 @@ there is no contract storage, every request is self-contained.
 
 ## Authentication
 
-Authentication is off unless the server was started with the environment variable
-`DATACONTRACT_CLI_API_KEY` set. When it is set, every endpoint requires the header `x-api-key` with
-that value, and answers `401` when the header is missing and `403` when it is wrong.
-
-Securing the API is strongly recommended: `POST /test` connects to your data sources, and test
-results may contain sensitive information.
+Every endpoint requires the header `x-api-key` with the value of the environment variable
+`DATACONTRACT_CLI_API_KEY` the server was started with, and answers `401` when the header is missing
+and `403` when it is wrong. The server does not start without that variable.
 
 ## Contracts are untrusted
 
@@ -276,9 +273,46 @@ tenants. Send them over HTTPS only.
 See [Configuration](https://cli.datacontract.com/configuration) for the full list of options.
 """
 
+API_KEY_ENV = "DATACONTRACT_CLI_API_KEY"
+
+api_key_header = APIKeyHeader(
+    name="x-api-key",
+    description=f"The secret the server was started with in the environment variable `{API_KEY_ENV}`.",
+    auto_error=False,  # check_api_key tells a missing key from a wrong one
+)
+
+
+def check_api_key(api_key: Annotated[str | None, Depends(api_key_header)]) -> None:
+    correct_api_key = os.getenv(API_KEY_ENV)
+    if not correct_api_key:
+        # `datacontract api` refuses to start without a key, but any ASGI server can load this app directly.
+        logger.error("Environment variable DATACONTRACT_CLI_API_KEY is not set. Refusing the request.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"This server has no API key configured. Set the environment variable {API_KEY_ENV} "
+            "on the server running this API.",
+        )
+    if not api_key:
+        logger.warning("The API key is missing.")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing API key. Use Header 'x-api-key' to provide the API key.",
+        )
+    if not secrets.compare_digest(api_key.encode(), correct_api_key.encode()):
+        logger.warning("The provided API key is not correct.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The provided API key is not correct.",
+        )
+    logger.info("Request authenticated with API key.")
+
+
 # The endpoints are plain `def`, not `async def`: they block on data sources, and FastAPI runs
 # plain functions in a thread pool, so one slow test does not stall every other request.
 app = FastAPI(
+    # On the app rather than on each endpoint, so that no endpoint can be added without it.
+    # The Swagger UI and the OpenAPI document stay public: they are where a browser user enters the key.
+    dependencies=[Depends(check_api_key)],
     docs_url="/",
     title="Data Contract CLI API",
     summary="Test, lint, export, and compare data contracts over HTTP.",
@@ -388,13 +422,6 @@ app.state.untrusted_contracts = True
 # origins would only let a page the operator happens to visit drive this server
 # and read its responses, so the safe default is to send no CORS headers at all.
 
-api_key_header = APIKeyHeader(
-    name="x-api-key",
-    description="The secret the server was started with in the environment variable "
-    "`DATACONTRACT_CLI_API_KEY`. Only required if that variable is set.",
-    auto_error=False,  # this makes authentication optional
-)
-
 
 class ErrorResponse(BaseModel):
     """The body returned for a request that could not be handled."""
@@ -425,7 +452,7 @@ class UnprocessableEntityResponse(BaseModel):
 
 AUTHENTICATION_RESPONSES: dict[int | str, dict] = {
     401: {
-        "description": "The API key is missing (only when the server runs with DATACONTRACT_CLI_API_KEY set).",
+        "description": "The API key is missing.",
         "model": ErrorResponse,
         "content": {
             "application/json": {
@@ -760,27 +787,6 @@ def _reject_request_platform_host_with_environment_key(config) -> None:
     )
 
 
-def check_api_key(api_key_header: str | None):
-    correct_api_key = os.getenv("DATACONTRACT_CLI_API_KEY")
-    if correct_api_key is None or correct_api_key == "":
-        logger.info("Environment variable DATACONTRACT_CLI_API_KEY is not set. Skip API key check.")
-        return
-    if api_key_header is None or api_key_header == "":
-        logger.warning("The API key is missing.")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing API key. Use Header 'x-api-key' to provide the API key.",
-        )
-    if not secrets.compare_digest(api_key_header.encode(), correct_api_key.encode()):
-        logger.warning("The provided API key is not correct.")
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="The provided API key is not correct.",
-        )
-    logger.info("Request authenticated with API key.")
-    pass
-
-
 @app.post(
     "/test",
     tags=["test"],
@@ -833,7 +839,6 @@ def test(
             examples=[DATA_CONTRACT_EXAMPLE_PAYLOAD],
         ),
     ],
-    api_key: Annotated[str | None, Depends(api_key_header)] = None,
     server: Annotated[
         str | None,
         Query(
@@ -868,7 +873,6 @@ def test(
         ),
     ] = None,
 ) -> Run:
-    check_api_key(api_key)
     parsed_filters = _parse_filters_query(filters)
     if filter is not None and parsed_filters is not None:
         raise HTTPException(
@@ -940,7 +944,6 @@ def lint(
             examples=[DATA_CONTRACT_EXAMPLE_PAYLOAD],
         ),
     ],
-    api_key: Annotated[str | None, Depends(api_key_header)] = None,
     schema: Annotated[
         str | None,
         Query(
@@ -954,7 +957,6 @@ def lint(
         Query(description="Report all JSON Schema validation errors instead of only the first one."),
     ] = False,
 ) -> LintResponse:
-    check_api_key(api_key)
     data_contract = DataContract(
         data_contract_str=body,
         schema_location=_require_schema_url(schema),
@@ -1034,10 +1036,7 @@ parsed is answered with `422`.
 )
 def changelog_endpoint(
     body: ChangelogRequest,
-    api_key: Annotated[str | None, Depends(api_key_header)] = None,
 ) -> ChangelogResponse:
-    check_api_key(api_key)
-
     result = DataContract(data_contract_str=body.v1, untrusted_contract=True).changelog(
         DataContract(data_contract_str=body.v2, untrusted_contract=True)
     )
@@ -1067,7 +1066,6 @@ parsed is answered with `422`.
 )
 def breaking_endpoint(
     body: ChangelogRequest,
-    api_key: Annotated[str | None, Depends(api_key_header)] = None,
     perspective: Annotated[
         Perspective,
         Query(
@@ -1075,8 +1073,6 @@ def breaking_endpoint(
         ),
     ] = Perspective.CONSUMER,
 ) -> BreakingChangesResponse:
-    check_api_key(api_key)
-
     result = DataContract(data_contract_str=body.v1, untrusted_contract=True).breaking(
         DataContract(data_contract_str=body.v2, untrusted_contract=True), perspective=perspective
     )
@@ -1152,7 +1148,6 @@ def export(
             examples=["sql"],
         ),
     ],
-    api_key: Annotated[str | None, Depends(api_key_header)] = None,
     server: Annotated[
         str | None,
         Query(
@@ -1184,7 +1179,6 @@ def export(
         ),
     ] = None,
 ):
-    check_api_key(api_key)
     return DataContract(data_contract_str=body, server=server, untrusted_contract=True).export(
         export_format=format,
         model=model,
