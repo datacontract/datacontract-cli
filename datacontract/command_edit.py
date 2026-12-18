@@ -273,6 +273,19 @@ def create_app(
 
     edit_app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 
+    @edit_app.middleware("http")
+    async def reject_cross_site_requests(request: Request, call_next):
+        # A browser sends a text/plain POST to another origin without a preflight, so without this
+        # any website the user has open could run /test on this server, with its credentials.
+        origin = request.headers.get("origin")
+        if (
+            request.method not in ("GET", "HEAD")
+            and origin is not None
+            and urlparse(origin).netloc != request.headers.get("host")
+        ):
+            return PlainTextResponse("Cross-site requests are not allowed.", status_code=status.HTTP_403_FORBIDDEN)
+        return await call_next(request)
+
     @edit_app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index():
         return _generate_index_html(filename, editor_ai_config(), language)

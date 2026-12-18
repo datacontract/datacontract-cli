@@ -250,6 +250,22 @@ def test_test_endpoint_is_available(client):
     assert response.json()["result"] == "failed"
 
 
+def test_test_endpoint_rejects_requests_from_other_websites(client):
+    with patch("datacontract.api.DataContract") as data_contract:
+        for origin in ("https://evil.example", "null"):
+            response = client.post(
+                "/test", content=YAML_CONTENT, headers={"Content-Type": "text/plain", "Origin": origin}
+            )
+            assert response.status_code == 403
+        data_contract.assert_not_called()
+
+    # the editor page posts from the server's own origin
+    response = client.post(
+        "/test", content="invalid: [yaml", headers={"Content-Type": "text/plain", "Origin": "http://testserver"}
+    )
+    assert response.status_code == 200
+
+
 def test_test_endpoint_requires_the_api_key_when_one_is_set(contract_file, monkeypatch):
     monkeypatch.setenv("DATACONTRACT_CLI_API_KEY", "secret")
     client = TestClient(create_app(contract_file))
