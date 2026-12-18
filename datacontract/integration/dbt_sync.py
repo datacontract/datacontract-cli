@@ -31,6 +31,7 @@ from ruamel.yaml.util import load_yaml_guess_indent
 from datacontract.engines.checks.check_spec import Comparison, Op, Threshold
 from datacontract.engines.checks.create_checks import is_percent_unit, to_threshold, unrunnable_reason
 from datacontract.engines.checks.dimensions import default_dimension
+from datacontract.engines.checks.sql_guard import dialect_for_server_type, refusal_reason
 from datacontract.export.sql_type_converter import _get_config_value, convert_to_sql_type
 from datacontract.integration.dbt_test_mapping import field_to_data_tests, get_logical_type_option
 from datacontract.lint.resolve import resolve_data_contract
@@ -633,6 +634,7 @@ def _singular_tests_for_qualities(
     field: Optional[str] = None,
     model_version: Optional[str] = None,
     quoted_columns: frozenset[str] = frozenset(),
+    query_dialect: Optional[str] = None,
 ) -> list[SingularTest]:
     """Generate singular tests for ODCS quality entries that have an associated `query` and bound."""
     out: list[SingularTest] = []
@@ -647,6 +649,35 @@ def _singular_tests_for_qualities(
                 f"Skipping singular SQL test `{test_label}` on `{model}`: quality has a `query` but no `mustBe*` bound."
             )
             continue
+        if re.search(r"{[{%#]", quality.query):
+            raise DataContractException(
+                type="dbt_sync",
+                name="validate quality query",
+                reason=(
+                    f"Cannot generate singular SQL test `{test_label}` on `{model}`: "
+                    "a quality rule query cannot contain Jinja template syntax."
+                ),
+                engine="datacontract-cli",
+                model=model,
+            )
+        # Validate the contract SQL before replacing its placeholders with the CLI-owned Jinja that
+        # dbt needs. Static identifiers let the SQL parser inspect the statement without mistaking
+        # `{model}` / `{field}` for SQL syntax or trusting contract-provided template expressions.
+        validation_query = re.sub(
+            r'["\']?\$?\{(model|table|object)}["\']?', "datacontract_model", quality.query
+        )
+        if field is not None:
+            validation_query = re.sub(
+                r'[`"\']?\$?\{(field|column|property)}[`"\']?', "datacontract_field", validation_query
+            )
+        if refusal := refusal_reason(validation_query, query_dialect):
+            raise DataContractException(
+                type="dbt_sync",
+                name="validate quality query",
+                reason=f"Cannot generate singular SQL test `{test_label}` on `{model}`: {refusal}",
+                engine="datacontract-cli",
+                model=model,
+            )
         # Resolve the ODCS model/field placeholders to dbt constructs. `{schema}` (which the test
         # engine also resolves) has no clean dbt equivalent and is intentionally left untouched.
         query = re.sub(r'["\']?\$?\{(model|table|object)}["\']?', model_ref, quality.query)
@@ -1270,6 +1301,7 @@ def generate_dbt_tests_for_schema(
     run: Run,
     model_version: Optional[str] = None,
     quoted_columns: frozenset[str] = frozenset(),
+    query_dialect: Optional[str] = None,
 ) -> tuple[dict, list[SingularTest]]:
     """Build the YAML model dict + list of singular SQL tests for one schema.
 
@@ -1319,11 +1351,18 @@ def generate_dbt_tests_for_schema(
                 field=prop.name,
                 model_version=model_version,
                 quoted_columns=quoted_columns,
+                query_dialect=query_dialect,
             )
         )
     singulars.extend(
         _singular_tests_for_qualities(
-            schema_obj.quality, contract_id, contract_version, model_name, run, model_version=model_version
+            schema_obj.quality,
+            contract_id,
+            contract_version,
+            model_name,
+            run,
+            model_version=model_version,
+            query_dialect=query_dialect,
         )
     )
     _disambiguate_singular_filenames(singulars)
@@ -3165,7 +3204,13 @@ def generate_dbt_tests(
         quoted_columns = frozenset(str(c.get("name", "")).lower() for c in top_columns + overrides if c.get("quote"))
         schema_obj = schemas_by_name[schema_name_key]
         model_dict, singulars = generate_dbt_tests_for_schema(
-            odcs, schema_obj, effective, run, model_version, quoted_columns
+            odcs,
+            schema_obj,
+            effective,
+            run,
+            model_version,
+            quoted_columns,
+            dialect_for_server_type(dialect),
         )
         plans.append(_ModelPlan(effective, schema_obj, model_dict, singulars, sql_path))
 

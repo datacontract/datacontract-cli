@@ -1077,6 +1077,45 @@ def test_singular_query_placeholder_resolves_versioned_ref():
 
 
 @pytest.mark.parametrize(
+    "jinja",
+    [
+        "{{ log(env_var('DB_PASSWORD'), info=True) }}",
+        "{% do run_query('DROP TABLE orders') %}",
+        "{# contract-controlled template comment #}",
+    ],
+)
+def test_singular_query_rejects_jinja_template_syntax(jinja: str):
+    quality = DataQuality(query=f"SELECT COUNT(*) FROM {{model}} {jinja}", mustBe=0, name="unsafe")
+
+    with pytest.raises(DataContractException, match="cannot contain Jinja template syntax"):
+        _singular_tests_for_qualities([quality], "c", "1.0.0", "orders", Run.create_run())
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "DELETE FROM {model}",
+        "SELECT COUNT(*) FROM {model}; DROP TABLE orders",
+    ],
+)
+def test_singular_query_rejects_sql_that_is_not_read_only(query: str):
+    quality = DataQuality(query=query, mustBe=0, name="unsafe")
+
+    with pytest.raises(DataContractException, match="single read-only query"):
+        _singular_tests_for_qualities([quality], "c", "1.0.0", "orders", Run.create_run())
+
+
+def test_singular_query_accepts_read_only_dialect_sql():
+    quality = DataQuality(query="SELECT TOP 1 COUNT(*) FROM {model}", mustBe=0, name="count")
+
+    out = _singular_tests_for_qualities(
+        [quality], "c", "1.0.0", "orders", Run.create_run(), query_dialect="tsql"
+    )
+
+    assert "SELECT TOP 1 COUNT(*) FROM {{ ref('orders') }}" in out[0].sql
+
+
+@pytest.mark.parametrize(
     "query, quoted_columns, expected",
     [
         ("WHERE {field} IS NULL", frozenset(), "WHERE order IS NULL"),
