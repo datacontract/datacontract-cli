@@ -1023,7 +1023,11 @@ def _validate_json_schema(
     # An untrusted caller (the API server) names the schema URL, so the server's API key must not fetch it: the
     # validation errors would hand the caller pieces of whatever platform document that URL returns.
     schema = fetch_schema(
-        schema_location, config, send_api_key=not configured_host_only, public_addresses_only=public_schema_only
+        schema_location,
+        config,
+        send_api_key=not configured_host_only,
+        public_addresses_only=public_schema_only,
+        limited=configured_host_only,
     )
     if custom_schema and configured_host_only:
         # The caller wrote this schema, and a regex or a chain of references in it can run for hours while holding

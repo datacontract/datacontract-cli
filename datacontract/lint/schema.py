@@ -8,7 +8,12 @@ from typing import Any, Dict
 import requests
 
 from datacontract.config import Config
-from datacontract.engines.http_api import confine_to_public_addresses, private_address_refusal
+from datacontract.engines.http_api import (
+    BodyLimitExceeded,
+    confine_to_public_addresses,
+    limited_body,
+    private_address_refusal,
+)
 from datacontract.integration.entropy_data import _get_api_key_or_none, is_platform_url
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import ResultEnum
@@ -23,6 +28,7 @@ def fetch_schema(
     config: Config | None = None,
     send_api_key: bool = True,
     public_addresses_only: bool = False,
+    limited: bool = False,
 ) -> Dict[str, Any]:
     """
     Fetch and return a JSON schema from a given location.
@@ -35,6 +41,7 @@ def fetch_schema(
         config: The configuration that holds the Entropy Data API key and host.
         send_api_key: Whether a URL on the Entropy Data host is fetched with the API key.
         public_addresses_only: Whether a URL on a private network address is refused.
+        limited: Whether a URL must answer within 30 seconds and 2 MB, for a URL that a caller of the API names.
 
     Returns:
         The JSON schema as a dictionary.
@@ -66,10 +73,17 @@ def fetch_schema(
             with requests.Session() as session:
                 if public_addresses_only:
                     confine_to_public_addresses(session)
+                limits = (
+                    {"stream": True, "timeout": 10, "hooks": {"response": limited_body(2 * 1024 * 1024, 30)}}
+                    if limited
+                    else {}
+                )
                 try:
-                    response = session.get(location_str, headers=headers, allow_redirects=api_key is None)
-                except requests.ConnectionError as e:
+                    response = session.get(location_str, headers=headers, allow_redirects=api_key is None, **limits)
+                except (requests.ConnectionError, requests.Timeout, BodyLimitExceeded) as e:
                     refusal = private_address_refusal(e)
+                    if refusal is None and limited and not isinstance(e, requests.ConnectionError):
+                        refusal = f"Cannot read the JSON schema from {location_str}: {e}"
                     if refusal is None:
                         raise
                     raise DataContractException(
