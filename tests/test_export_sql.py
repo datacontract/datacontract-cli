@@ -642,3 +642,9 @@ def test_a_server_type_without_a_sql_dialect_is_still_exported():
     model = SchemaObject(name="my orders", properties=[SchemaProperty(name="a", logicalType="string")])
 
     assert 'CREATE TABLE "my orders"' in _to_sql_table("my orders", model, "local")
+
+
+def test_a_property_without_a_type_is_still_exported():
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a")])
+
+    assert "CREATE TABLE t" in _to_sql_table("t", model, "oracle")

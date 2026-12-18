@@ -32,8 +32,10 @@ def sql_qualified_identifier(identifier: str, server_type: str, *, always_quote:
     return ".".join(sql_identifier(part, server_type, always_quote=always_quote) for part in identifier.split("."))
 
 
-def sql_type(type_: str, server_type: str) -> str:
+def sql_type(type_: str | None, server_type: str) -> str | None:
     """Return a physicalType as written, unless it would end the column definition it is written into."""
+    if type_ is None:
+        return None
     try:
         tokens = Dialect.get_or_raise(sqlglot_dialect(server_type)).tokenize(type_)
     except TokenError:
