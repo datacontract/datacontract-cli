@@ -286,7 +286,7 @@ def check_api_key(api_key: Annotated[str | None, Depends(api_key_header)]) -> No
     correct_api_key = os.getenv(API_KEY_ENV)
     if not correct_api_key:
         # `datacontract api` refuses to start without a key, but any ASGI server can load this app directly.
-        logger.error("Environment variable %s is not set. Refusing the request.", API_KEY_ENV)
+        logger.error("Environment variable DATACONTRACT_CLI_API_KEY is not set. Refusing the request.")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"This server has no API key configured. Set the environment variable {API_KEY_ENV} "
