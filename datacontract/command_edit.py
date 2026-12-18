@@ -292,7 +292,6 @@ def create_app(
         yield
 
     edit_app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
-    edit_app.state.untrusted_contracts = True
 
     @edit_app.middleware("http")
     async def protect_editor(request: Request, call_next):
@@ -426,9 +425,9 @@ def create_app(
         return {"success": True, "filename": filename}
 
     # The editor's "Run test" posts the contract YAML to <origin>/test, so this
-    # server doubles as the test runner by reusing the API endpoint. The app-wide
-    # capability middleware authenticates it, and untrusted_contracts applies the
-    # API's environment-variable, credential-target, file, and network guards.
+    # server doubles as the test runner by reusing the API endpoint. Only the
+    # page this server opened passes the capability middleware, so the contract is
+    # the user's own and may use local files and the credentials in the environment.
     edit_app.post(
         "/test",
         response_model_exclude_none=True,

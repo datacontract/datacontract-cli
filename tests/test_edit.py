@@ -420,3 +420,22 @@ def test_editor_assets_path_traversal_is_rejected(contract_file):
         response = client.get("/editor/..%2f..%2fsecrets.txt")
         assert response.status_code == 404
         mock_get.assert_not_called()
+
+
+def test_the_editor_tests_a_local_file_of_its_user(client, tmp_path):
+    (tmp_path / "data.csv").write_text("a\nx\n", encoding="utf-8")
+    contract = f"""apiVersion: v3.1.0
+kind: DataContract
+id: a
+version: 1.0.0
+status: active
+servers:
+- {{server: s, type: local, path: {tmp_path}/data.csv, format: csv}}
+schema:
+- {{name: t, properties: [{{name: a, logicalType: string}}]}}
+"""
+
+    response = client.post("/test", content=contract, headers={"Content-Type": "application/yaml"})
+
+    assert response.status_code == 200
+    assert response.json()["result"] == "passed"

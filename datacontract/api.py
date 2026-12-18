@@ -415,8 +415,8 @@ app.openapi = _openapi_with_external_docs
 
 # Contracts posted to this server arrive over HTTP from callers we do not trust,
 # so a credential the server holds in its environment must never be sent to a
-# host the contract names. The `edit` server sets the same state on its own app
-# before reusing the `test` handler.
+# host the contract names. The `edit` server reuses the `test` handler for a
+# local file the user owns, so it does not set this flag and is not guarded.
 app.state.untrusted_contracts = True
 
 # No CORS middleware: the only browser client is the Swagger UI served at "/",
