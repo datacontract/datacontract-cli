@@ -496,6 +496,91 @@ def test_an_http_url_is_still_accepted():
     assert response.status_code == 200
 
 
+@pytest.mark.parametrize(
+    "keyword,schema",
+    [
+        (
+            "pattern",
+            {"type": "object", "properties": {"attackValue": {"pattern": "^(a+)+$"}}},
+        ),
+        (
+            "patternProperties",
+            {"type": "object", "patternProperties": {"^(a+)+$": {}}},
+        ),
+        (
+            "pattern",
+            {
+                "$ref": "#/$defs/contract",
+                "$defs": {
+                    "contract": {"type": "object", "properties": {"attackValue": {"pattern": "^(a+)+$"}}}
+                },
+            },
+        ),
+    ],
+)
+@responses.activate
+def test_lint_rejects_regex_keywords_in_remote_custom_schemas(keyword, schema):
+    schema_url = "https://example.com/custom.schema.json"
+    responses.get(schema_url, status=200, json=schema)
+    attack_value = "a" * 32 + "!"
+    with open("fixtures/lint/valid.odcs.yaml") as f:
+        contract = f.read() + f'\nattackValue: "{attack_value}"\n{attack_value}: "value"\n'
+
+    response = client.post("/lint", params={"schema": schema_url}, json=contract)
+
+    assert response.status_code == 200
+    assert response.json()["result"] == "failed"
+    assert f"Custom schemas submitted through the API may not use '{keyword}'." in response.text
+
+
+@responses.activate
+def test_lint_rejects_external_references_in_remote_custom_schemas():
+    schema_url = "https://example.com/custom.schema.json"
+    responses.get(schema_url, status=200, json={"$ref": "https://attacker.example/regex.schema.json"})
+    with open("fixtures/lint/valid.odcs.yaml") as f:
+        response = client.post("/lint", params={"schema": schema_url}, json=f.read())
+
+    assert response.status_code == 200
+    assert response.json()["result"] == "failed"
+    assert "may not use external '$ref' references" in response.text
+    assert [call.request.url for call in responses.calls] == [schema_url]
+
+
+@responses.activate
+def test_lint_allows_a_property_named_pattern_in_a_remote_custom_schema():
+    schema_url = "https://example.com/custom.schema.json"
+    responses.get(
+        schema_url,
+        status=200,
+        json={"type": "object", "properties": {"pattern": {"type": "string"}}},
+    )
+    with open("fixtures/lint/valid.odcs.yaml") as f:
+        contract = f.read() + '\npattern: "ordinary property"\n'
+
+    response = client.post("/lint", params={"schema": schema_url}, json=contract)
+
+    assert response.status_code == 200
+    assert response.json()["result"] == "passed"
+
+
+@responses.activate
+def test_lint_allows_local_references_in_remote_custom_schemas():
+    schema_url = "https://example.com/custom.schema.json"
+    responses.get(
+        schema_url,
+        status=200,
+        json={
+            "$ref": "#/$defs/contract",
+            "$defs": {"contract": {"type": "object", "required": ["id"]}},
+        },
+    )
+    with open("fixtures/lint/valid.odcs.yaml") as f:
+        response = client.post("/lint", params={"schema": schema_url}, json=f.read())
+
+    assert response.status_code == 200
+    assert response.json()["result"] == "passed"
+
+
 @responses.activate
 def test_the_server_api_key_does_not_fetch_a_schema_url(monkeypatch):
     """The caller names the URL; its validation errors would reveal what the platform returns for the server's key."""

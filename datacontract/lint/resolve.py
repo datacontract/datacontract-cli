@@ -4,13 +4,14 @@ import logging
 import re
 import time
 import typing
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
 
 import requests
 import yaml
 from jsonschema import validators
-from jsonschema.exceptions import best_match
+from jsonschema.exceptions import ValidationError, best_match
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaProperty, Team
 from pydantic import BaseModel, ConfigDict
 
@@ -991,6 +992,60 @@ def _ignored_fields(value, model: type[BaseModel], path: str) -> list[tuple[str,
     return ignored
 
 
+def _reject_untrusted_schema_regex(keyword, _validator, _value, _instance, _schema):
+    yield ValidationError(f"Custom schemas submitted through the API may not use '{keyword}'.")
+
+
+def _unsafe_untrusted_schema_keyword(schema) -> str | None:
+    if not isinstance(schema, dict):
+        return None
+    for keyword in ("pattern", "patternProperties"):
+        if keyword in schema:
+            return keyword
+    for keyword in ("$ref", "$recursiveRef", "$dynamicRef"):
+        reference = schema.get(keyword)
+        if isinstance(reference, str) and not reference.startswith("#"):
+            return keyword
+    for keyword in (
+        "additionalItems",
+        "additionalProperties",
+        "contains",
+        "contentSchema",
+        "disallow",
+        "else",
+        "extends",
+        "if",
+        "items",
+        "not",
+        "propertyNames",
+        "then",
+        "type",
+        "unevaluatedItems",
+        "unevaluatedProperties",
+    ):
+        value = schema.get(keyword)
+        subschemas = value if isinstance(value, list) else [value]
+        for subschema in subschemas:
+            unsafe = _unsafe_untrusted_schema_keyword(subschema)
+            if unsafe is not None:
+                return unsafe
+    for keyword in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        value = schema.get(keyword)
+        if isinstance(value, list):
+            for subschema in value:
+                unsafe = _unsafe_untrusted_schema_keyword(subschema)
+                if unsafe is not None:
+                    return unsafe
+    for keyword in ("$defs", "definitions", "dependencies", "dependentSchemas", "properties"):
+        value = schema.get(keyword, {})
+        if isinstance(value, dict):
+            for subschema in value.values():
+                unsafe = _unsafe_untrusted_schema_keyword(subschema)
+                if unsafe is not None:
+                    return unsafe
+    return None
+
+
 def _validate_json_schema(
     yaml_str,
     schema_location: str | Path = None,
@@ -1007,6 +1062,16 @@ def _validate_json_schema(
     schema = fetch_schema(
         schema_location, config, send_api_key=not configured_host_only, public_addresses_only=public_schema_only
     )
+    if custom_schema and configured_host_only:
+        # Reject before check_schema compiles regex syntax. External references cannot be inspected here and could
+        # select a fresh validator class whose regex handlers have not been replaced.
+        unsafe_keyword = _unsafe_untrusted_schema_keyword(schema)
+        if unsafe_keyword is not None:
+            if unsafe_keyword.startswith("$"):
+                reason = f"Custom schemas submitted through the API may not use external '{unsafe_keyword}' references."
+            else:
+                reason = f"Custom schemas submitted through the API may not use '{unsafe_keyword}'."
+            raise DataContractValidationErrors([_validation_error_to_exception(reason)])
     if not custom_schema:
         # unevaluatedProperties slows jsonschema down exponentially with nesting; _ignored_fields covers it.
         schema = json.loads(
@@ -1015,6 +1080,15 @@ def _validate_json_schema(
     validator_cls = validators.validator_for(schema)
     if custom_schema:
         validator_cls.check_schema(schema)  # the bundled schemas are checked by the tests
+        if configured_host_only:
+            # Keep the execution boundary closed if a future schema keyword reaches a subschema the scan missed.
+            validator_cls = validators.extend(
+                validator_cls,
+                validators={
+                    "pattern": partial(_reject_untrusted_schema_regex, "pattern"),
+                    "patternProperties": partial(_reject_untrusted_schema_regex, "patternProperties"),
+                },
+            )
     validator = validator_cls(schema=schema)
     # jsonschema can report the same error once per schema branch; keep one.
     errors = {(error.json_path, error.message): error for error in validator.iter_errors(yaml_str)}.values()

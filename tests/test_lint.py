@@ -78,6 +78,22 @@ def test_lint_custom_schema_rejects_the_fields_it_does_not_define():
     assert "'qualiti' was unexpected" in run.checks[0].reason
 
 
+def test_lint_local_custom_schema_still_evaluates_patterns(tmp_path):
+    schema = tmp_path / "schema.json"
+    schema.write_text('{"type": "object", "properties": {"id": {"type": "string", "pattern": "^valid_"}}}')
+    with open("fixtures/lint/valid.odcs.yaml") as f:
+        contract = f.read()
+
+    matching = DataContract(data_contract_str=contract, schema_location=str(schema)).lint()
+    nonmatching = DataContract(
+        data_contract_str=contract.replace('id: "valid_odcs"', 'id: "other"'),
+        schema_location=str(schema),
+    ).lint()
+
+    assert matching.result == "passed"
+    assert nonmatching.result == "failed"
+
+
 def test_lint_valid_odcs_schema():
     data_contract_file = "fixtures/lint/valid.odcs.yaml"
     data_contract = DataContract(data_contract_file=data_contract_file)
