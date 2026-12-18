@@ -57,6 +57,7 @@ dependencies = [
   "truststore>=0.10,<1.0",
   "fastjsonschema>=2.19.1,<2.23.0",
   "jsonschema>=4.23.0,<5.0.0",
+  "referencing>=0.28.4,<1.0.0",
   "pytz>=2024.1",
   "python-multipart>=0.0.20,<1.0.0",
   "rich>=13.7,<16.0",
