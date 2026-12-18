@@ -1,11 +1,13 @@
 """`datacontract test` against an API server whose schemas are served by different endpoints."""
 
 import json
+from pathlib import Path
 
 import pytest
 import yaml
 from open_data_contract_standard.model import Relationship
 
+import datacontract.engines.data_contract_test as data_contract_test
 from datacontract.data_contract import DataContract
 
 CONTRACT = """\
@@ -87,6 +89,21 @@ def test_each_schema_is_fetched_from_its_endpoint(api):
     assert sorted(api.paths) == ["/v1/customers", "/v1/orders?status=open"]
     assert checks(run)[(RELATIONSHIP, "orders")] == "passed"
     assert checks(run)[("customers__id__field_unique", "customers")] == "passed"
+    saved_files = [Path(log.message.rsplit(" to ", 1)[1]) for log in run.logs if log.message.startswith("Saved API")]
+    assert saved_files and all(not path.exists() for path in saved_files)
+
+
+def test_endpoint_responses_share_one_size_limit(api, monkeypatch):
+    customers = json.dumps(CUSTOMERS)
+    orders = json.dumps(ORDERS)
+    api.bodies = {"/v1/customers": customers, "/v1/orders": orders}
+    response_limit = len(customers.encode()) + len(orders.encode()) - 1
+    monkeypatch.setattr(data_contract_test, "MAX_API_RESPONSE_BYTES", response_limit)
+
+    run = contract(api).test()
+
+    assert run.result == "error"
+    assert "byte limit" in run.pretty()
 
 
 def test_foreign_key_missing_from_the_other_endpoint(api):

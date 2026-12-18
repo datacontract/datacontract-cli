@@ -9,7 +9,7 @@ from responses import matchers
 from datacontract.data_contract import DataContract
 from datacontract.lint import schema
 from datacontract.lint.resolve import ODCS_SCHEMA_VERSIONS
-from datacontract.lint.schema import fetch_schema
+from datacontract.lint.schema import MAX_SCHEMA_RESPONSE_BYTES, fetch_schema
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import ResultEnum
 
@@ -73,6 +73,26 @@ def test_a_redirect_is_not_followed_with_the_api_key(_no_platform_env, monkeypat
         fetch_schema(PLATFORM_SCHEMA_URL)
 
     assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_a_redirect_without_an_api_key_is_still_followed(_no_platform_env):
+    responses.get("https://example.com/schema.json", status=302, headers={"Location": "https://cdn.example/schema"})
+    responses.get("https://cdn.example/schema", json={"type": "object"})
+
+    assert fetch_schema("https://example.com/schema.json") == {"type": "object"}
+
+
+@responses.activate
+def test_a_remote_schema_has_a_size_limit(_no_platform_env):
+    responses.get(
+        "https://example.com/schema.json",
+        body="{}",
+        headers={"Content-Length": str(MAX_SCHEMA_RESPONSE_BYTES + 1)},
+    )
+
+    with pytest.raises(DataContractException, match=f"exceeding the {MAX_SCHEMA_RESPONSE_BYTES}-byte limit"):
+        fetch_schema("https://example.com/schema.json")
 
 
 def test_fetch_schema_decodes_bundled_schema_as_utf8(monkeypatch, non_utf8_default_encoding):

@@ -8,12 +8,18 @@ from typing import Any, Dict
 import requests
 
 from datacontract.config import Config
-from datacontract.engines.http_api import confine_to_public_addresses, private_address_refusal
+from datacontract.engines.http_api import (
+    ApiSession,
+    bounded_request,
+    confine_to_public_addresses,
+    private_address_refusal,
+)
 from datacontract.integration.entropy_data import _get_api_key_or_none, is_platform_url
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import ResultEnum
 
 DEFAULT_DATA_CONTRACT_SCHEMA = "datacontract-1.2.1.schema.json"
+MAX_SCHEMA_RESPONSE_BYTES = 2 * 1024 * 1024
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +46,7 @@ def fetch_schema(
         The JSON schema as a dictionary.
 
     Raises:
-        DataContractException: If the specified local file does not exist, or the URL does not answer with 200.
-        requests.RequestException: If there's an error fetching the schema from a URL.
+        DataContractException: If the local file is missing or the remote schema cannot be read within its budgets.
         json.JSONDecodeError: If there's an error decoding the JSON schema.
 
     """
@@ -63,22 +68,28 @@ def fetch_schema(
             api_key = _get_api_key_or_none(config) if on_platform else None
             headers = {} if api_key is None else {"x-api-key": api_key}
             # Not following redirects keeps the API key from travelling to another host.
-            with requests.Session() as session:
+            with ApiSession() as session:
                 if public_addresses_only:
                     confine_to_public_addresses(session)
                 try:
-                    response = session.get(location_str, headers=headers, allow_redirects=api_key is None)
-                except requests.ConnectionError as e:
+                    response = bounded_request(
+                        session,
+                        "GET",
+                        location_str,
+                        max_response_bytes=MAX_SCHEMA_RESPONSE_BYTES,
+                        connect_timeout=Config.resolve(config).get_connect_timeout(),
+                        headers=headers,
+                        allow_redirects=api_key is None,
+                    )
+                except requests.RequestException as e:
                     refusal = private_address_refusal(e)
-                    if refusal is None:
-                        raise
                     raise DataContractException(
                         type="lint",
                         name=f"Reading schema from {location_str}",
-                        reason=refusal,
+                        reason=refusal or f"Cannot read the JSON schema from {location_str}: {e}",
                         engine="datacontract-cli",
                         result=ResultEnum.error,
-                    )
+                    ) from e
             # An error body is JSON, too, and as a schema it would accept every data contract.
             if response.status_code != 200:
                 reason = f"Cannot read the JSON schema from {location_str}. Response status is {response.status_code}."

@@ -1,4 +1,3 @@
-import atexit
 import json
 import tempfile
 import typing
@@ -31,12 +30,20 @@ from datacontract.engines.datacontract.check_that_datacontract_contains_valid_se
     check_that_datacontract_contains_valid_server_configuration,
 )
 from datacontract.engines.fastjsonschema.check_jsonschema import check_jsonschema
-from datacontract.engines.http_api import ApiSession, api_headers, confine_to_public_addresses, private_address_refusal
+from datacontract.engines.http_api import (
+    ApiSession,
+    api_headers,
+    bounded_request,
+    confine_to_public_addresses,
+    private_address_refusal,
+)
 from datacontract.engines.ibis.ibis_check_execute import build_check_stubs, execute_ibis_checks, set_result
 from datacontract.lint.resolve import _SafeLoaderNoTimestamp
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import Check, ResultEnum, Run
 from datacontract.model.server import get_server_type, normalize_server_format, resolve_server_overrides
+
+MAX_API_RESPONSE_BYTES = 10 * 1024 * 1024
 
 
 def execute_data_contract_test(
@@ -511,15 +518,32 @@ def process_api_response(
         )
 
     tmp_dir = tempfile.TemporaryDirectory(prefix="datacontract_cli_api_")
-    atexit.register(tmp_dir.cleanup)
-    with ApiSession() as session:
-        if public_addresses_only:
-            confine_to_public_addresses(session)
-        for file_name, (method, url, params, body) in requests_by_file.items():
-            content = _fetch_api_response(session, config, method, url, params, body)
-            with open(f"{tmp_dir.name}/{file_name}.json", "w", encoding="utf-8") as f:
-                f.write(content)
-            run.log_info(f"Saved API response of {method} {url} to {tmp_dir.name}/{file_name}.json")
+    remaining_bytes = MAX_API_RESPONSE_BYTES
+    try:
+        with ApiSession() as session:
+            if public_addresses_only:
+                confine_to_public_addresses(session)
+            for file_name, (method, url, params, body) in requests_by_file.items():
+                content = _fetch_api_response(
+                    session, config, method, url, params, body, max_response_bytes=remaining_bytes
+                )
+                encoded_content = content.encode("utf-8")
+                if len(encoded_content) > remaining_bytes:
+                    raise DataContractException(
+                        type="connection",
+                        name="API response too large",
+                        result=ResultEnum.error,
+                        reason=f"API responses exceed the {MAX_API_RESPONSE_BYTES}-byte limit.",
+                        engine="datacontract-cli",
+                    )
+                with open(f"{tmp_dir.name}/{file_name}.json", "wb") as f:
+                    f.write(encoded_content)
+                remaining_bytes -= len(encoded_content)
+                run.log_info(f"Saved API response of {method} {url} to {tmp_dir.name}/{file_name}.json")
+    except Exception:
+        tmp_dir.cleanup()
+        raise
+    run.register_cleanup(tmp_dir.cleanup)
     new_server = Server(
         server="api_local",
         type="local",
@@ -577,19 +601,29 @@ def _api_request(url: str, request: dict) -> tuple[str, str, dict, typing.Any]:
     return method, url, params, request.get("body")
 
 
-def _fetch_api_response(session: ApiSession, config: Config, method: str, url: str, params: dict, body) -> str:
+def _fetch_api_response(
+    session: ApiSession,
+    config: Config,
+    method: str,
+    url: str,
+    params: dict,
+    body,
+    max_response_bytes: int,
+) -> str:
     """The response as JSON text."""
     headers = {"Accept": "application/json, application/yaml;q=0.9, */*;q=0.8", **api_headers(config)}
     # a string is the JSON text as written, anything else is converted to JSON
     if isinstance(body, str):
         headers["Content-Type"] = "application/json"
     try:
-        response = session.request(
+        response = bounded_request(
+            session,
             method,
             url,
+            max_response_bytes=max_response_bytes,
+            connect_timeout=config.get_connect_timeout(),
             params=params,
             headers=headers,
-            timeout=(config.get_connect_timeout(), None),
             data=body.encode() if isinstance(body, str) else None,
             json=None if isinstance(body, str) else body,
         )
@@ -609,6 +643,14 @@ def _fetch_api_response(session: ApiSession, config: Config, method: str, url: s
     if "yaml" in response.headers.get("Content-Type", "").lower():
         # a YAML response is tested as the JSON it holds
         try:
+            if any(isinstance(token, yaml.AliasToken) for token in yaml.scan(content, Loader=_SafeLoaderNoTimestamp)):
+                raise DataContractException(
+                    type="schema",
+                    name="Parse API response",
+                    result=ResultEnum.error,
+                    reason=f"YAML aliases are not supported in the API response from {url}.",
+                    engine="datacontract-cli",
+                )
             documents = list(yaml.load_all(content, Loader=_SafeLoaderNoTimestamp))
         except yaml.YAMLError as e:
             raise DataContractException(

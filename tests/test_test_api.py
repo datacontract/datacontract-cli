@@ -10,6 +10,7 @@ from urllib3.exceptions import NewConnectionError
 
 from datacontract.config import Config
 from datacontract.data_contract import DataContract
+from datacontract.engines.data_contract_test import MAX_API_RESPONSE_BYTES
 from datacontract.engines.http_api import _is_public, _PublicHTTPSConnection
 
 logging.basicConfig(level=logging.DEBUG, force=True)
@@ -45,8 +46,10 @@ def mock_get(*args, **kwargs):
             "wind_speed_10m": [6.2, 6.9],
         },
     }
-    mock_response.json.return_value = json_data
-    mock_response.text = json.dumps(json_data)
+    text = json.dumps(json_data)
+    mock_response.headers = {"Content-Type": "application/json", "Content-Length": str(len(text.encode()))}
+    mock_response.iter_content.return_value = [text.encode()]
+    mock_response.text = text
     mock_response.raise_for_status.return_value = None
     return mock_response
 
@@ -62,6 +65,8 @@ def test_test_api(_mock_get):
     print(run)
     assert run.result == "passed"
     assert all(check.result == "passed" for check in run.checks)
+    assert _mock_get.call_args.kwargs["stream"] is True
+    assert _mock_get.call_args.kwargs["timeout"] == (30, 30)
 
 
 def mock_get_array(*args, **kwargs):
@@ -71,8 +76,10 @@ def mock_get_array(*args, **kwargs):
         {"temperature": 19.1, "humidity": 65, "wind_speed": 11.1, "condition": "sunny"},
         {"temperature": 17.3, "humidity": 70, "wind_speed": 8.4, "condition": "cloudy"},
     ]
-    mock_response.json.return_value = json_data
-    mock_response.text = json.dumps(json_data)
+    text = json.dumps(json_data)
+    mock_response.headers = {"Content-Type": "application/json", "Content-Length": str(len(text.encode()))}
+    mock_response.iter_content.return_value = [text.encode()]
+    mock_response.text = text
     mock_response.raise_for_status.return_value = None
     return mock_response
 
@@ -88,6 +95,26 @@ def test_test_api_array_delimiter(_mock_get):
     print(run)
     assert run.result == "passed"
     assert all(check.result == "passed" for check in run.checks)
+
+
+@patch("datacontract.engines.http_api.ApiSession.request")
+def test_test_api_rejects_an_oversized_response(request):
+    response = MagicMock()
+    response.headers = {
+        "Content-Type": "application/json",
+        "Content-Length": str(MAX_API_RESPONSE_BYTES + 1),
+    }
+    request.return_value = response
+    data_contract = DataContract(data_contract_file=datacontract)
+
+    run = data_contract.test()
+
+    assert run.result == "error"
+    assert any(
+        f"exceeding the {MAX_API_RESPONSE_BYTES}-byte limit" in check.reason for check in run.checks
+    ), run.pretty()
+    response.iter_content.assert_not_called()
+    response.close.assert_called_once()
 
 
 def search_contract(api, custom_properties: dict, location_query: str = "", **kwargs) -> DataContract:

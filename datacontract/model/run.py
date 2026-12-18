@@ -1,12 +1,13 @@
 import logging
 import warnings
+from collections.abc import Callable
 from datetime import datetime, timezone
 from enum import Enum
 from importlib import metadata
 from typing import List
 from uuid import UUID, uuid4
 
-from pydantic import AliasChoices, BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
+from pydantic import AliasChoices, BaseModel, Field, PrivateAttr, SerializerFunctionWrapHandler, model_serializer
 
 
 def _cli_version() -> str:
@@ -180,6 +181,8 @@ class Log(BaseModel):
 class Run(BaseModel):
     """The result of testing or linting a data contract."""
 
+    _cleanup_callbacks: list[Callable[[], None]] = PrivateAttr(default_factory=list)
+
     runId: UUID = Field(description="A unique identifier of this run.")
     datacontractCliVersion: str = Field(
         default=_cli_version(),
@@ -234,23 +237,31 @@ class Run(BaseModel):
         self.calculate_result()
         return self.result == ResultEnum.passed
 
+    def register_cleanup(self, callback: Callable[[], None]) -> None:
+        """Keep a temporary resource alive until every check in this run has finished."""
+        self._cleanup_callbacks.append(callback)
+
     def finish(self):
-        self.timestampEnd = datetime.now(timezone.utc)
-        if not self.dryRun:
-            # Checks are registered up front and stay unset when they never run. After an error or
-            # an engine-level failure (a failed check without a key) they are skipped behind it.
-            stopped = any(
-                check.result == ResultEnum.error or (check.result == ResultEnum.failed and check.key is None)
-                for check in self.checks
-            )
-            for check in self.checks:
-                if check.result is None:
-                    if stopped:
-                        check.result = ResultEnum.skipped
-                    else:
-                        check.result = ResultEnum.error
-                        check.reason = "This check did not run."
-        self.calculate_result()
+        try:
+            self.timestampEnd = datetime.now(timezone.utc)
+            if not self.dryRun:
+                # Checks are registered up front and stay unset when they never run. After an error or
+                # an engine-level failure (a failed check without a key) they are skipped behind it.
+                stopped = any(
+                    check.result == ResultEnum.error or (check.result == ResultEnum.failed and check.key is None)
+                    for check in self.checks
+                )
+                for check in self.checks:
+                    if check.result is None:
+                        if stopped:
+                            check.result = ResultEnum.skipped
+                        else:
+                            check.result = ResultEnum.error
+                            check.reason = "This check did not run."
+            self.calculate_result()
+        finally:
+            while self._cleanup_callbacks:
+                self._cleanup_callbacks.pop()()
 
     def calculate_result(self):
         if self.dryRun:

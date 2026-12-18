@@ -57,6 +57,18 @@ def test_yaml_response(api):
     assert api.paths == ["/v1/orders/ORD-1001"]
 
 
+def test_yaml_response_with_aliases_is_rejected(api):
+    api.body = ORDER_YAML.replace("order_id: ORD-1001", "order_id: &order_id ORD-1001").replace(
+        "customer_id: C-1", "customer_id: *order_id"
+    )
+    api.content_type = "application/yaml"
+
+    run = contract_for(api, "getOrder").test()
+
+    assert run.result == "error"
+    assert "YAML aliases are not supported" in run.pretty()
+
+
 def test_yaml_response_violates_the_contract(api):
     api.body = ORDER_YAML.replace("status: shipped", "status: lost").replace("order_id: ORD-1001\n", "")
     api.content_type = "application/x-yaml"
