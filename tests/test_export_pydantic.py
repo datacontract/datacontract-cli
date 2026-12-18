@@ -7,7 +7,6 @@ from open_data_contract_standard.model import Description, OpenDataContractStand
 
 import datacontract.export.pydantic_exporter as conv
 
-
 INJECTED_IDENTIFIER = 'x:\n    pass\n__import__("os").system("id")\nclass y'
 
 
