@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract test` no longer runs SQL placed in the table, schema or project names of a contract when it reads column types
 - `datacontract test` refuses BigQuery table function arguments that add a statement
 - `datacontract import csv` no longer runs SQL placed in the file name or column names
+- `datacontract export sql` and `sql-query` no longer write SQL placed in the names or the id of a contract as statements
 - `datacontract export html` no longer links URLs that run code, such as `javascript:`
 
 ### Fixed

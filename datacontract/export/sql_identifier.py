@@ -27,6 +27,4 @@ def sql_identifier(identifier: str, server_type: str, *, always_quote: bool = Fa
 
 def sql_qualified_identifier(identifier: str, server_type: str, *, always_quote: bool = False) -> str:
     """Render each dot-separated component as an identifier, never as SQL grammar."""
-    return ".".join(
-        sql_identifier(part, server_type, always_quote=always_quote) for part in identifier.split(".")
-    )
+    return ".".join(sql_identifier(part, server_type, always_quote=always_quote) for part in identifier.split("."))
