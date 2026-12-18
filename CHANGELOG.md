@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract api` uses its AWS identity on Redshift only for the host set in `DATACONTRACT_REDSHIFT_HOST` on the server
 - `datacontract api` no longer sends its schema registry password to a registry named in a request header
 - `datacontract api` sends its Azure login only to Azure storage hosts
+- `datacontract export pydantic-model` and `sqlalchemy` refuse names that are not Python identifiers, which could add code to the output
 - `datacontract api` no longer reads local files referenced with `$ref` in a Data Contract Specification contract
 - `datacontract api` refuses a `schema` URL on a private network address for `/lint`, unless the server runs with `--allow-private-network`
 - `datacontract test` no longer runs SQL placed in the table, schema or project names of a contract when it reads column types

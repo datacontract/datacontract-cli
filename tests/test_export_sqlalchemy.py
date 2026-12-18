@@ -149,9 +149,7 @@ def test_unsafe_python_identifiers_are_rejected(schema_name, field_name):
     contract = OpenDataContractStandard(
         apiVersion="v3.1.0",
         kind="DataContract",
-        schema=[
-            SchemaObject(name=schema_name, properties=[SchemaProperty(name=field_name, logicalType="string")])
-        ],
+        schema=[SchemaObject(name=schema_name, properties=[SchemaProperty(name=field_name, logicalType="string")])],
     )
 
     with pytest.raises(ValueError, match="valid Python identifier"):
