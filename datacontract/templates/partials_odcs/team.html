@@ -24,7 +24,7 @@
         <div class="flex flex-wrap gap-2 mb-6">
           {% for definition in team_auth_defs %}
           <a
-            href="{{ definition.url }}"
+            href="{{ definition.url | link }}"
             target="_blank"
             rel="noopener noreferrer"
             class="flex flex-col text-center rounded-md bg-white px-3 py-3 text-sm font-medium text-gray-700 shadow-sm ring-1 ring-inset ring-gray-300 hover:bg-gray-50 hover:ring-indigo-300 transition-colors"
@@ -191,7 +191,7 @@
                       {% if has_member_refs %}
                         {% for definition in m_auth_defs %}
                         <a
-                          href="{{ definition.url }}"
+                          href="{{ definition.url | link }}"
                           target="_blank"
                           rel="noopener noreferrer"
                           class="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-xs font-medium text-gray-700 ring-1 ring-inset ring-gray-300 hover:bg-gray-50"

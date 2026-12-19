@@ -7,7 +7,7 @@ import json
 from open_data_contract_standard.model import SchemaProperty, Server
 
 from datacontract.engines.checks.type_normalize import UNKNOWN_LOGICAL_TYPE
-from datacontract.engines.ibis.native_type import _quote, _rows
+from datacontract.engines.ibis.native_type import _rows, catalog_literal
 from datacontract.model.map_type import map_definition
 
 # SHOW COLUMNS leaf ``type`` tokens -> ODCS logical type. FIXED and REAL both map
@@ -129,7 +129,7 @@ def fetch_structured_types(con, server: Server, table_name: str) -> dict[str, Sc
     """
     quoted_table = '"{}"'.format(table_name.replace('"', '""'))
     path = ".".join(part for part in (server.database, server.schema_, quoted_table) if part)
-    identifier = "IDENTIFIER('{}')".format(_quote(path))
+    identifier = f"IDENTIFIER({catalog_literal(server, path)})"
     rows = _rows(con, f"SHOW COLUMNS IN TABLE {identifier}")
     if not rows:
         return None

@@ -2,6 +2,7 @@
 
 import ipaddress
 import socket
+import time
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -30,6 +31,34 @@ class ApiSession(requests.Session):
         if self.should_strip_auth(response.request.url, prepared_request.url):
             prepared_request.headers.pop("Authorization", None)
             prepared_request.headers.pop("X-API-Key", None)
+
+
+class BodyLimitExceeded(requests.RequestException):
+    pass
+
+
+def limited_body(max_bytes: int, seconds: float):
+    """A response hook for a streamed request. It reads the body of the response, and of every redirect before
+    it, and stops the request when a body is larger than max_bytes or the bodies take longer than seconds."""
+    ends_at = time.monotonic() + seconds
+
+    def read(response: requests.Response, **_) -> None:
+        content = bytearray()
+        # read1 returns what has arrived. iter_content waits for a full chunk, so a server that sends a byte now
+        # and then would never reach the checks below. urllib3 before 2 has no read1.
+        read1 = getattr(response.raw, "read1", None)
+        chunks = iter(lambda: read1(64 * 1024, decode_content=True), b"") if read1 else response.iter_content(64 * 1024)
+        for chunk in chunks:
+            content.extend(chunk)
+            if len(content) > max_bytes:
+                response.close()
+                raise BodyLimitExceeded(f"the response is larger than {max_bytes // (1024 * 1024)} MB")
+            if time.monotonic() > ends_at:
+                response.close()
+                raise BodyLimitExceeded(f"the response took longer than {seconds} seconds")
+        response._content = bytes(content)
+
+    return read
 
 
 class PrivateAddressRefused(NewConnectionError):
@@ -94,3 +123,16 @@ class PublicAddressAdapter(HTTPAdapter):
             "http": _PublicHTTPConnectionPool,
             "https": _PublicHTTPSConnectionPool,
         }
+
+
+def confine_to_public_addresses(session: requests.Session) -> None:
+    session.trust_env = False
+    session.mount("http://", PublicAddressAdapter())
+    session.mount("https://", PublicAddressAdapter())
+
+
+def private_address_refusal(error: requests.RequestException) -> str | None:
+    """The message of the refusal to connect to a private address, if that is what the request failed with."""
+    # urllib3 wraps the refusal in its retry error
+    refusal = getattr(error.args[0], "reason", None) if error.args else None
+    return refusal.message if isinstance(refusal, PrivateAddressRefused) else None

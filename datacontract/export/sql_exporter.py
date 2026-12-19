@@ -3,6 +3,7 @@ import logging
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject
 
 from datacontract.export.exporter import Exporter, _check_schema_name_for_export, _determine_sql_server_type
+from datacontract.export.sql_identifier import sql_identifier, sql_qualified_identifier, sql_type
 from datacontract.export.sql_type_converter import convert_to_sql_type
 from datacontract.model.odcs import foreign_keys, is_key, is_table_valued_function, table_function_arguments
 
@@ -45,7 +46,7 @@ def to_sql_query(
         return ""
 
     result = ""
-    result += f"-- Data Contract: {data_contract.id}\n"
+    result += f"-- Data Contract: {_sql_comment(data_contract.id)}\n"
     result += f"-- SQL Dialect: {server_type}\n"
     result += _to_sql_query(model_name, model_value, server_type)
 
@@ -56,8 +57,7 @@ def _to_sql_query(model_name: str, model_value: SchemaObject, server_type: str) 
     columns = []
     if model_value.properties:
         for prop in model_value.properties:
-            # TODO escape SQL reserved key words, probably dependent on server type
-            columns.append(prop.physicalName or prop.name)
+            columns.append(sql_identifier(prop.physicalName or prop.name, server_type))
 
     result = "select\n"
     current_column_index = 1
@@ -68,7 +68,7 @@ def _to_sql_query(model_name: str, model_value: SchemaObject, server_type: str) 
             result += ","
         result += "\n"
         current_column_index += 1
-    result += f"from {model_name}\n"
+    result += f"from {sql_qualified_identifier(model_name, server_type)}\n"
     return result
 
 
@@ -98,7 +98,7 @@ def to_sql_ddl(
             break
 
     result = ""
-    result += f"-- Data Contract: {data_contract.id}\n"
+    result += f"-- Data Contract: {_sql_comment(data_contract.id)}\n"
     result += f"-- SQL Dialect: {server_type}\n"
 
     for schema_obj in data_contract.schema_:
@@ -109,23 +109,30 @@ def to_sql_ddl(
             **kwargs,
         )
     if server_type in ("mysql", "postgres"):
-        result += _to_sql_foreign_keys(data_contract, "`" if server_type == "mysql" else "")
+        result += _to_sql_foreign_keys(data_contract, server_type)
 
     return result.strip()
 
 
-def _to_sql_foreign_keys(data_contract: OpenDataContractStandard, quote: str) -> str:
+def _to_sql_foreign_keys(data_contract: OpenDataContractStandard, server_type: str) -> str:
     """One unnamed ALTER TABLE per foreign key, after all tables, so a table can reference one defined later."""
     tables = {
         schema.name: schema
         for schema in data_contract.schema_
         if (schema.physicalType or "").lower() != "view" and not is_table_valued_function(schema)
     }
+    always_quote = server_type == "mysql"
+
+    def table(model: str) -> str:
+        return sql_qualified_identifier(model, server_type, always_quote=always_quote)
 
     def columns(model: str, fields: list[str]) -> str:
         properties = {prop.name: prop for prop in tables[model].properties or []} if model in tables else {}
         return ", ".join(
-            f"{quote}{getattr(properties.get(field), 'physicalName', None) or field}{quote}" for field in fields
+            sql_identifier(
+                getattr(properties.get(field), "physicalName", None) or field, server_type, always_quote=always_quote
+            )
+            for field in fields
         )
 
     result = ""
@@ -146,8 +153,8 @@ def _to_sql_foreign_keys(data_contract: OpenDataContractStandard, quote: str) ->
             )
             continue
         result += (
-            f"ALTER TABLE {quote}{from_model}{quote} ADD FOREIGN KEY ({columns(from_model, from_fields)}) "
-            f"REFERENCES {quote}{to_model}{quote} ({columns(to_model, to_fields)});\n"
+            f"ALTER TABLE {table(from_model)} ADD FOREIGN KEY ({columns(from_model, from_fields)}) "
+            f"REFERENCES {table(to_model)} ({columns(to_model, to_fields)});\n"
         )
     return result
 
@@ -163,15 +170,16 @@ def _to_sql_table(
     if is_table_valued_function(model):
         return _to_sql_table_valued_function(model_name, model, server_type)
 
-    quote = "`" if server_type == "mysql" else ""
+    always_quote = server_type in ("clickhouse", "mysql")
+    table_name = sql_qualified_identifier(model_name, server_type, always_quote=always_quote)
     if server_type == "databricks":
         # Databricks recommends to use the CREATE OR REPLACE statement for unity managed tables
         # https://docs.databricks.com/en/sql/language-manual/sql-ref-syntax-ddl-create-table-using.html
-        result = f"CREATE OR REPLACE TABLE {model_name} (\n"
+        result = f"CREATE OR REPLACE TABLE {table_name} (\n"
     elif server_type == "clickhouse":
-        result = f"CREATE TABLE IF NOT EXISTS `{model_name}` (\n"
+        result = f"CREATE TABLE IF NOT EXISTS {table_name} (\n"
     else:
-        result = f"CREATE TABLE {quote}{model_name}{quote} (\n"
+        result = f"CREATE TABLE {table_name} (\n"
 
     properties = model.properties or []
     pk_props = [p for p in properties if p.primaryKey]
@@ -182,12 +190,13 @@ def _to_sql_table(
     current_line = 1
 
     for prop in properties:
-        type_str = convert_to_sql_type(prop, server_type)
+        type_str = sql_type(convert_to_sql_type(prop, server_type), server_type)
         column_name = prop.physicalName or prop.name
+        quoted_column_name = sql_identifier(column_name, server_type, always_quote=always_quote)
         if server_type == "clickhouse":
             # ClickHouse uses ORDER BY as the sorting/primary key.
             # Inline PRIMARY KEY is not used; see _get_clickhouse_order_by.
-            col = f"  `{column_name}` "
+            col = f"  {quoted_column_name} "
             if prop.required or type_str.startswith(("Array(", "Map(", "Tuple(")):
                 col += type_str
             else:
@@ -195,7 +204,7 @@ def _to_sql_table(
             if prop.description is not None:
                 col += f" COMMENT '{_escape_single_quoted(prop.description)}'"
         else:
-            col = f"  {quote}{column_name}{quote} {type_str}"
+            col = f"  {quoted_column_name} {type_str}"
             if prop.required:
                 col += " not null"
             if prop.primaryKey and not composite_pk:
@@ -215,10 +224,14 @@ def _to_sql_table(
     if composite_pk and server_type != "clickhouse":
         # Sort by primaryKeyPosition (treat None as infinity so un-positioned cols go last)
         sorted_pk = sorted(pk_props, key=lambda p: (p.primaryKeyPosition is None, p.primaryKeyPosition))
-        pk_columns = ", ".join(f"{quote}{p.physicalName or p.name}{quote}" for p in sorted_pk)
+        pk_columns = ", ".join(
+            sql_identifier(p.physicalName or p.name, server_type, always_quote=server_type == "mysql")
+            for p in sorted_pk
+        )
         # Use the bare table name (strip schema prefix) for the constraint name
         constraint_name = model_name.split(".")[-1]
-        result += f"  CONSTRAINT pk_{constraint_name} PRIMARY KEY ({pk_columns})\n"
+        constraint_name = sql_identifier(f"pk_{constraint_name}", server_type)
+        result += f"  CONSTRAINT {constraint_name} PRIMARY KEY ({pk_columns})\n"
 
     result += ")"
     if server_type == "clickhouse":
@@ -242,17 +255,22 @@ def _to_sql_table(
 def _to_sql_table_valued_function(model_name: str, model: SchemaObject, server_type: str) -> str:
     """A draft with a TODO as the body. Only BigQuery has table functions."""
     if server_type != "bigquery":
-        return f"-- {model_name} is a BigQuery table function and is not exported for {server_type}\n"
+        return f"-- {_sql_comment(model_name)} is a BigQuery table function and is not exported for {server_type}\n"
     logger.warning(
         "Schema '%s' is a table function, whose body is not in the data contract. "
         "Please replace the TODO in the exported SQL.",
         model_name,
     )
-    arguments = ", ".join(f"{a['name']} {a['physicalType']}" for a in table_function_arguments(model))
+    arguments = ", ".join(
+        f"{sql_identifier(a['name'], server_type)} {sql_type(a['physicalType'], server_type)}"
+        for a in table_function_arguments(model)
+    )
     columns = ", ".join(
-        f"{p.physicalName or p.name} {convert_to_sql_type(p, server_type)}" for p in model.properties or []
+        f"{sql_identifier(p.physicalName or p.name, server_type)} {sql_type(convert_to_sql_type(p, server_type), server_type)}"
+        for p in model.properties or []
     )
     returns = f"RETURNS TABLE<{columns}>\n" if columns else ""
+    model_name = sql_qualified_identifier(model_name, server_type)
     return f"CREATE OR REPLACE TABLE FUNCTION {model_name}({arguments})\n{returns}AS (\n  <TODO: function body>\n);\n"
 
 
@@ -285,12 +303,17 @@ def _to_sql_view(model_name: str, model: SchemaObject, server_type: str) -> str:
             while alias in aliases.values():
                 alias, n = f"{base}_{n}", n + 1
             aliases[source] = alias
-    quote = "`" if server_type == "mysql" else ""
-    select = [
-        (f"{aliases[source]}.{quote}{column}{quote}" if source in aliases else f"{quote}{column}{quote}")
-        + ("" if column == column_name else f" AS {quote}{column_name}{quote}")
-        for source, column, column_name in select
-    ]
+    select_columns = []
+    for source, column, column_name in select:
+        source_column = column
+        column = sql_identifier(source_column, server_type, always_quote=server_type == "mysql")
+        if source in aliases:
+            alias = sql_identifier(aliases[source], server_type)
+            column = f"{alias}.{column}"
+        if source_column != column_name:
+            column += f" AS {sql_identifier(column_name, server_type, always_quote=server_type == 'mysql')}"
+        select_columns.append(column)
+    select = select_columns
     if len(sources) != 1:
         logger.warning(
             "Schema '%s' is a view with %s source objects, which cannot be exported safely. "
@@ -299,24 +322,30 @@ def _to_sql_view(model_name: str, model: SchemaObject, server_type: str) -> str:
             len(sources),
         )
 
-    from_clause = sources[0] if sources else "<TODO: source object>"
+    from_clause = sql_qualified_identifier(sources[0], server_type) if sources else "<TODO: source object>"
     if aliases:
-        from_clause += f" {aliases[sources[0]]}"
+        from_clause += f" {sql_identifier(aliases[sources[0]], server_type)}"
         for source in sources[1:]:
-            from_clause += f"\nJOIN {source} {aliases[source]} ON <TODO: join condition>"
+            source_name = sql_qualified_identifier(source, server_type)
+            alias = sql_identifier(aliases[source], server_type)
+            from_clause += f"\nJOIN {source_name} {alias} ON <TODO: join condition>"
 
+    quoted_model_name = sql_qualified_identifier(
+        model_name, server_type, always_quote=server_type in ("clickhouse", "mysql")
+    )
     if server_type == "sqlserver":
-        result = f"CREATE OR ALTER VIEW {model_name}"
+        result = f"CREATE OR ALTER VIEW {quoted_model_name}"
     elif server_type in ("clickhouse", "mysql"):
-        result = f"CREATE OR REPLACE VIEW `{model_name}`"
+        result = f"CREATE OR REPLACE VIEW {quoted_model_name}"
     else:
-        result = f"CREATE OR REPLACE VIEW {model_name}"
+        result = f"CREATE OR REPLACE VIEW {quoted_model_name}"
 
     # Snowflake and Databricks take column comments in the view's column list
     if server_type in ("snowflake", "databricks"):
         quote, escape = ('"', _escape) if server_type == "databricks" else ("'", _escape_single_quoted)
         columns = []
         for prop, column_name in zip(properties, column_names):
+            column_name = sql_identifier(column_name, server_type)
             if prop.description is not None:
                 column_name += f" COMMENT {quote}{escape(prop.description)}{quote}"
             columns.append(f"  {column_name}")
@@ -337,7 +366,12 @@ def _get_clickhouse_order_by(pk_props: list) -> str | None:
     if not pk_props:
         return None
     sorted_pk = sorted(pk_props, key=lambda p: (p.primaryKeyPosition is None, p.primaryKeyPosition))
-    return ", ".join(p.physicalName or p.name for p in sorted_pk)
+    return ", ".join(sql_identifier(p.physicalName or p.name, "clickhouse") for p in sorted_pk)
+
+
+def _sql_comment(value: object) -> str:
+    """Keep contract text inside the single line introduced by ``--``."""
+    return " ".join(str(value).splitlines())
 
 
 def _escape(text: str | None) -> str | None:

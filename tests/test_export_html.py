@@ -1,9 +1,14 @@
 import os
+import re
+from html import unescape
 from pathlib import Path
 
+import pytest
+import yaml
 from typer.testing import CliRunner
 
 from datacontract.cli import app
+from datacontract.data_contract import DataContract
 
 # logging.basicConfig(level=logging.DEBUG, force=True)
 
@@ -410,3 +415,46 @@ version: 1.0.0
 status: draft
 """
     assert "No schema" in _export_html(tmp_path, contract)
+
+
+@pytest.mark.parametrize(
+    "url", ["javascript:alert(1)", " JavaScript:alert(1)", "java\tscript:alert(1)", "data:text/html,x"]
+)
+def test_html_export_does_not_link_a_url_that_runs_code(url):
+    definitions = [{"type": "definition", "url": url}]
+    contract = {
+        "apiVersion": "v3.2.0",
+        "kind": "DataContract",
+        "id": "x",
+        "version": "1.0.0",
+        "status": "active",
+        "authoritativeDefinitions": definitions,
+        "description": {"purpose": "x", "authoritativeDefinitions": definitions},
+        "support": [{"channel": "chat", "url": url, "invitationUrl": url}, {"channel": "ok", "url": "slack://channel"}],
+        "team": {
+            "name": "t",
+            "authoritativeDefinitions": definitions,
+            "members": [{"username": "u", "authoritativeDefinitions": definitions}],
+        },
+        "slaProperties": [{"property": "latency", "value": 1, "authoritativeDefinitions": definitions}],
+        "schema": [
+            {
+                "name": "orders",
+                "authoritativeDefinitions": definitions,
+                "properties": [
+                    {
+                        "name": "id",
+                        "logicalType": "string",
+                        "authoritativeDefinitions": definitions,
+                        "quality": [{"type": "text", "description": "x", "authoritativeDefinitions": definitions}],
+                    }
+                ],
+            }
+        ],
+    }
+
+    html = DataContract(data_contract_str=yaml.safe_dump(contract), inline_references=False).export("html")
+
+    hrefs = [re.sub(r"\s", "", unescape(href)).lower() for href in re.findall(r'href="([^"]*)"', html)]
+    assert not [href for href in hrefs if href.startswith(("javascript:", "data:"))]
+    assert "slack://channel" in hrefs

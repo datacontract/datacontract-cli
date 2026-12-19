@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from open_data_contract_standard.model import DataQuality
 
-from datacontract.api import app
+from datacontract.api import API_KEY_ENV, app
 from datacontract.config.variables import (
     _ENUM_VALUES,
     CONTRACT_VARIABLES_ENV,
@@ -20,6 +20,9 @@ from datacontract.config.variables import (
 from datacontract.engines.checks.create_checks import _METRIC_LEVELS
 
 SECRET = "SERVER-SIDE-SECRET-xyz"
+API_KEY = "test-api-key"
+
+client = TestClient(app, headers={"x-api-key": API_KEY})
 
 CONTRACT = """apiVersion: v3.1.0
 kind: DataContract
@@ -47,12 +50,13 @@ schema:
 def environment(monkeypatch):
     monkeypatch.setenv("DATACONTRACT_SNOWFLAKE_PASSWORD", SECRET)
     monkeypatch.setenv("TABLE_COL", "order_id")
+    monkeypatch.setenv(API_KEY_ENV, API_KEY)
     monkeypatch.delenv(CONTRACT_VARIABLES_ENV, raising=False)
     return monkeypatch
 
 
 def _post(reference: str):
-    return TestClient(app).post(
+    return client.post(
         "/test",
         content=CONTRACT.format(reference=reference),
         headers={"Content-Type": "application/yaml"},
@@ -166,7 +170,7 @@ def test_the_metric_route_out_of_the_api_is_closed(environment):
         '            metric: "${DATACONTRACT_SNOWFLAKE_PASSWORD}"\n'
         "            mustBe: 0",
     )
-    response = TestClient(app).post("/test", content=body, headers={"Content-Type": "application/yaml"})
+    response = client.post("/test", content=body, headers={"Content-Type": "application/yaml"})
 
     assert SECRET not in response.text
 
@@ -203,7 +207,7 @@ def test_a_defaulted_server_type_does_not_slip_past_the_local_files_guard(enviro
     )
     environment.delenv("DATACONTRACT_CLI_API_ALLOW_LOCAL_FILES", raising=False)
 
-    response = TestClient(app).post("/test", content=body, headers={"Content-Type": "application/yaml"})
+    response = client.post("/test", content=body, headers={"Content-Type": "application/yaml"})
 
     assert response.status_code == 422
     assert "reads from the file system" in response.text

@@ -7,6 +7,7 @@ from typing import List, Optional
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty, Server
 
 from datacontract.export.exporter import Exporter, _determine_sql_server_type
+from datacontract.export.python_identifier import python_identifier, unique_identifier
 from datacontract.model.odcs import foreign_keys, is_key
 
 
@@ -86,6 +87,9 @@ def to_sqlalchemy_model_str(odcs: OpenDataContractStandard, sql_server_type: str
                     schema_obj.name, schema_obj, server_obj, sql_server_type, references.get(schema_obj.name), dialect
                 )
             )
+    taken: set[str] = set()
+    for classdef in classdefs:
+        classdef.name = unique_identifier(classdef.name, taken)
     dialect_import = [ast.ImportFrom(module="sqlalchemy.dialects", names=[ast.alias(dialect)])] if dialect else []
 
     description_str = None
@@ -149,8 +153,8 @@ def Call(name, *args, **kwargs) -> ast.Call:
     )
 
 
-def Column(predicate, *args, **kwargs) -> ast.Call:
-    return Call("Column", predicate, *args, **kwargs)
+def Column(*args, **kwargs) -> ast.Call:
+    return Call("Column", *args, **kwargs)
 
 
 def _native_type(physical_type: Optional[str], dialect: str) -> Optional[ast.Call]:
@@ -228,7 +232,9 @@ def constant_field_value(
     if new_type is None:
         raise RuntimeError(f"Unsupported field type {prop_type}.")
 
+    column_name = [ast.Constant(prop.name)] if field_name != prop.name else []
     return Column(
+        *column_name,
         new_type,
         *([Call("ForeignKey", ast.Constant(reference))] if reference else []),
         nullable=not prop.required,
@@ -260,11 +266,13 @@ def field_definitions(
 ) -> tuple[list[ast.Expr], list[ast.ClassDef]]:
     annotations: list[ast.Expr] = []
     classes: list[typing.Any] = []
+    taken: set[str] = set()
     for prop in properties:
+        field_name = unique_identifier(python_identifier(prop.name), taken)
         (ann, new_class) = column_assignment(
-            prop.name, prop, sql_server_type, dialect, (references or {}).get(prop.name)
+            field_name, prop, sql_server_type, dialect, (references or {}).get(prop.name)
         )
-        annotations.append(ast.Assign(targets=[ast.Name(id=prop.name, ctx=ast.Store())], value=ann, lineno=0))
+        annotations.append(ast.Assign(targets=[ast.Name(id=field_name, ctx=ast.Store())], value=ann, lineno=0))
     return (annotations, classes)
 
 
@@ -276,6 +284,7 @@ def generate_model_class(
     references: Optional[dict[str, str]] = None,
     dialect: Optional[str] = None,
 ) -> ast.ClassDef:
+    class_name = python_identifier(name.capitalize())
     (field_assignments, nested_classes) = field_definitions(
         schema_obj.properties or [], sql_server_type, dialect, references
     )
@@ -287,7 +296,7 @@ def generate_model_class(
         table_name = ast.Constant(name.lower())
 
     result = ast.ClassDef(
-        name=name.capitalize(),
+        name=class_name,
         bases=[ast.Name(id=DECLARATIVE_BASE, ctx=ast.Load())],
         body=[
             *documentation,

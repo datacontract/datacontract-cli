@@ -16,6 +16,13 @@ from sqlglot import exp
 # A `WITH ... SELECT` parses as a Select carrying the CTEs.
 _READ_ONLY = (exp.Select, exp.SetOperation, exp.Subquery)
 
+# What still writes when nested in one of those: a data-modifying CTE, and `SELECT ... INTO`.
+_WRITES = (exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Into)
+
+# DuckDB functions that run SQL given as text, which this guard cannot read. The mysql
+# ones send it to the attached server as is, with what MySQL's own SQL can do.
+_RUNS_SQL_TEXT = frozenset({"query", "json_execute_serialized_sql", "mysql_query", "mysql_execute"})
+
 # The SQL dialect a quality rule is written in, per ODCS server type. Without it a
 # dialect-specific query is parsed as generic SQL and refused for syntax its own
 # data source accepts -- BigQuery's backticks, Snowflake's SAMPLE, SQL Server's TOP.
@@ -104,9 +111,13 @@ def refusal_reason(query: str, dialect: Optional[str] = None) -> Optional[str]:
 
     # A trailing semicolon parses as an extra empty statement.
     statements = [statement for statement in statements if statement is not None]
-    if len(statements) == 1 and isinstance(statements[0], _READ_ONLY):
-        return None
-    return "A quality rule query must be a single read-only query, so it was not executed."
+    if len(statements) != 1 or not isinstance(statements[0], _READ_ONLY) or statements[0].find(*_WRITES):
+        return "A quality rule query must be a single read-only query, so it was not executed."
+    if dialect == "duckdb":
+        for function in statements[0].find_all(exp.Anonymous):
+            if function.name.lower() in _RUNS_SQL_TEXT:
+                return f"The query runs SQL given as text with {function.name}, so it was not executed."
+    return None
 
 
 def _unreadable(error: sqlglot.errors.SqlglotError, dialect: Optional[str]) -> str:

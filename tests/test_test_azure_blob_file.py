@@ -14,8 +14,10 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from unittest.mock import MagicMock, patch
 
+import pytest
 from open_data_contract_standard.model import DataQuality
 
+from datacontract.config import Config
 from datacontract.engines.datacontract.check_azure_blob_file import (
     _account_url_from_location,
     _parse_location,
@@ -460,3 +462,40 @@ class TestQualityIdAndTagFilter:
         assert [c.type for c in run.checks] == ["azure_file_property_quality"]
         assert run.checks[0].field == "size"
         assert run.checks[0].tags == ["critical", "cheap"]
+
+
+@pytest.mark.parametrize(
+    "location, options, reason",
+    [
+        (
+            "wasbs://container@attacker.example/orders",
+            {"AZURE_TENANT_ID": "t", "AZURE_CLIENT_ID": "c", "AZURE_CLIENT_SECRET": "s"},
+            "not a URL of that storage",
+        ),
+        ("wasbs://container@account.blob.core.windows.net/orders", {}, "DATACONTRACT_AZURE_TENANT_ID"),
+    ],
+)
+def test_an_untrusted_contract_gets_no_token_of_the_server(monkeypatch, location, options, reason):
+    """Neither for a host outside Azure, nor the identity of the machine itself."""
+    for name in ("TENANT_ID", "CLIENT_ID", "CLIENT_SECRET", "CONNECTION_STRING", "STORAGE_ACCOUNT_KEY"):
+        monkeypatch.delenv(f"DATACONTRACT_AZURE_{name}", raising=False)
+    data_contract = _load_contract()
+    data_contract.servers[0].location = location
+    run = _make_run()
+
+    with patch("azure.storage.blob.BlobServiceClient") as blob_service_client:
+        check_azure_blob_file(
+            run,
+            data_contract,
+            data_contract.servers[0],
+            config=Config.resolve({f"DATACONTRACT_{name}": value for name, value in options.items()}),
+            untrusted_contract=True,
+        )
+
+    blob_service_client.assert_not_called()
+    assert [check.result for check in run.checks] == [ResultEnum.error]
+    assert reason in run.checks[0].reason
+
+
+def test_an_account_name_without_a_host_is_an_azure_account():
+    assert _account_url_from_location("wasbs://container@account/orders") == "https://account.blob.core.windows.net"

@@ -22,6 +22,7 @@ from datacontract.engines.checks.check_spec import CheckSpec, Hop, MetricType, O
 from datacontract.engines.checks.create_checks import to_schema_name
 from datacontract.engines.checks.physical_type_match import physical_type_matches
 from datacontract.engines.checks.severity import failure_result
+from datacontract.engines.checks.sql_guard import refusal_reason
 from datacontract.engines.checks.type_normalize import (
     UNKNOWN_LOGICAL_TYPE,
     normalize_type_name,
@@ -31,6 +32,7 @@ from datacontract.engines.checks.type_normalize import (
 from datacontract.engines.ibis.connections.connect import connect_ibis
 from datacontract.engines.ibis.dtype_category import ibis_dtype_to_schema_property
 from datacontract.engines.ibis.native_type import (
+    bigquery_path,
     fetch_native_types,
     sqlglot_dialect,
     supports_native_type_introspection,
@@ -1766,7 +1768,10 @@ def _table_function_call(server: Server, model: str, schema_object: SchemaObject
             "in its arguments custom property, as a SQL literal; NULL calls it with NULL."
         )
     values = ", ".join("NULL" if a["value"] is None else str(a["value"]) for a in arguments)
-    return f"SELECT * FROM `{server.project}.{server.dataset}.{model}`({values})"
+    call = f"SELECT * FROM {bigquery_path(server.project, server.dataset, model)}({values})"
+    if refusal := refusal_reason(call, "bigquery"):
+        raise ValueError(f"Table function '{model}' is not called with the arguments of the contract: {refusal}")
+    return call
 
 
 def _resolve_model(con, server: Optional[Server], model: str, schema_object: Optional[SchemaObject] = None):

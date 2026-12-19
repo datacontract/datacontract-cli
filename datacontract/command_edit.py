@@ -1,10 +1,11 @@
 import json
 import mimetypes
 import os
+import secrets
 import webbrowser
 from importlib import metadata
 from pathlib import Path, PurePosixPath
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import quote, unquote, urlencode, urlparse
 
 import typer
 from typing_extensions import Annotated
@@ -26,6 +27,8 @@ BUNDLED_EDITOR_ASSETS_DIR = Path(__file__).parent / "editor_assets"
 # proxied when a CDN version/URL override is given), because browsers refuse to
 # construct Monaco's web workers from a cross-origin URL.
 EDITOR_ASSETS_PATH = "/editor"
+EDITOR_CAPABILITY_HEADER = "x-api-key"
+EDITOR_CAPABILITY_QUERY = "_datacontract_editor_token"
 
 # The CLI's own strings on the editor page (toasts after save/reload), per UI language the
 # editor supports. The editor localizes everything else itself from the `locale` passed to init().
@@ -126,7 +129,12 @@ def editor_ai_config() -> dict | None:
     return ai
 
 
-def _generate_index_html(filename: str, ai_config: dict | None = None, language: str | None = None) -> str:
+def _generate_index_html(
+    filename: str,
+    capability_token: str,
+    ai_config: dict | None = None,
+    language: str | None = None,
+) -> str:
     """
     Generate the editor page: load the YAML from the local file API, write it back on
     save, and point the editor's test runner at this server's own /test endpoint.
@@ -143,6 +151,7 @@ def _generate_index_html(filename: str, ai_config: dict | None = None, language:
     locale_option = f"locale: {json.dumps(language)}," if language else ""
     ai_option = f"ai: {json.dumps(ai_config)}," if ai_config else ""
     file_api_path = f"/api/files/{quote(filename)}"
+    capability_token_js = json.dumps(capability_token)
     return f"""<!doctype html>
 <html lang="{language or "en"}">
   <head>
@@ -163,7 +172,11 @@ def _generate_index_html(filename: str, ai_config: dict | None = None, language:
 
       async function initCli() {{
         try {{
-          const response = await fetch('{file_api_path}');
+          // Keep the launch capability out of browser history and referrer URLs. The
+          // server has already exchanged it for a SameSite cookie for asset requests.
+          window.history.replaceState(null, '', window.location.pathname);
+          const editorApiHeaders = {{ 'X-API-KEY': {capability_token_js} }};
+          const response = await fetch('{file_api_path}', {{ headers: editorApiHeaders }});
           if (!response.ok) {{
             throw new Error('Failed to load file: ' + response.statusText);
           }}
@@ -193,12 +206,13 @@ def _generate_index_html(filename: str, ai_config: dict | None = None, language:
             tests: {{
               enabled: true,
               dataContractCliApiServerUrl: window.location.origin,
+              apiKey: {capability_token_js},
             }},
             {ai_option}
             {locale_option}
             onCancel: async () => {{
               try {{
-                const response = await fetch('{file_api_path}');
+                const response = await fetch('{file_api_path}', {{ headers: editorApiHeaders }});
                 if (!response.ok) {{
                   throw new Error(response.statusText);
                 }}
@@ -212,7 +226,7 @@ def _generate_index_html(filename: str, ai_config: dict | None = None, language:
               try {{
                 const saveResponse = await fetch('{file_api_path}', {{
                   method: 'PUT',
-                  headers: {{ 'Content-Type': 'text/yaml' }},
+                  headers: {{ ...editorApiHeaders, 'Content-Type': 'text/yaml' }},
                   body: yamlContent,
                 }});
                 if (!saveResponse.ok) {{
@@ -244,6 +258,8 @@ def create_app(
     editor_assets_dir: Path = BUNDLED_EDITOR_ASSETS_DIR,
     open_browser_url: str | None = None,
     language: str | None = None,
+    capability_token: str | None = None,
+    allowed_hosts: list[str] | None = None,
 ):
     """
     Create the FastAPI app serving the Data Contract Editor for a single local file.
@@ -255,11 +271,16 @@ def create_app(
 
     import requests
     from fastapi import FastAPI, HTTPException, Request, Response, status
-    from fastapi.responses import HTMLResponse, PlainTextResponse
+    from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
 
     from datacontract.api import test as api_test
 
     filename = file_path.name
+    capability_token = capability_token or secrets.token_urlsafe(32)
+    capability_token_bytes = capability_token.encode("utf-8")
+    capability_cookie = f"datacontract_editor_{secrets.token_hex(8)}"
+    trusted_hosts = allowed_hosts if allowed_hosts is not None else ["localhost", "127.0.0.1", "::1", "testserver"]
     if editor_assets_url is not None:
         editor_assets_url = editor_assets_url.rstrip("/")
     asset_cache: dict[str, tuple[bytes, str]] = {}
@@ -272,9 +293,68 @@ def create_app(
 
     edit_app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 
+    @edit_app.middleware("http")
+    async def protect_editor(request: Request, call_next):
+        query_capability = (
+            request.query_params.get(EDITOR_CAPABILITY_QUERY)
+            if request.method == "GET" and request.url.path == "/"
+            else None
+        )
+        presented_capabilities = (
+            request.headers.get(EDITOR_CAPABILITY_HEADER),
+            query_capability,
+            request.cookies.get(capability_cookie),
+        )
+        provided_capabilities = [value for value in presented_capabilities if value is not None]
+        if not provided_capabilities:
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"detail": "Missing editor capability."},
+            )
+        if not any(
+            secrets.compare_digest(value.encode("utf-8"), capability_token_bytes) for value in provided_capabilities
+        ):
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": "Invalid editor capability."},
+            )
+
+        origin = request.headers.get("origin")
+        if origin is not None and origin != str(request.base_url).rstrip("/"):
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": "Untrusted request origin."},
+            )
+        fetch_site = request.headers.get("sec-fetch-site")
+        if fetch_site is not None and fetch_site.lower() not in {"none", "same-origin"}:
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": "Cross-site request refused."},
+            )
+
+        response = await call_next(request)
+        if query_capability is not None and secrets.compare_digest(
+            query_capability.encode("utf-8"), capability_token_bytes
+        ):
+            response.set_cookie(
+                key=capability_cookie,
+                value=capability_token,
+                httponly=True,
+                samesite="strict",
+                path="/",
+            )
+        return response
+
+    # Resolve Host before the capability middleware so DNS-rebinding names never
+    # reach an editor route, even when a capability has leaked or been replayed.
+    edit_app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
+
     @edit_app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index():
-        return _generate_index_html(filename, editor_ai_config(), language)
+        return HTMLResponse(
+            content=_generate_index_html(filename, capability_token, editor_ai_config(), language),
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
 
     @edit_app.get(EDITOR_ASSETS_PATH + "/{asset_path:path}", include_in_schema=False)
     def editor_asset(asset_path: str):
@@ -344,9 +424,15 @@ def create_app(
         console.print(f"Saved: {file_path}")
         return {"success": True, "filename": filename}
 
-    # The editor's "Run test" posts the contract YAML to <origin>/test,
-    # so this server doubles as the test runner by reusing the API endpoint.
-    edit_app.post("/test", response_model_exclude_none=True, response_model_exclude_unset=True)(api_test)
+    # The editor's "Run test" posts the contract YAML to <origin>/test, so this
+    # server doubles as the test runner by reusing the API endpoint. Only the
+    # page this server opened passes the capability middleware, so the contract is
+    # the user's own and may use local files and the credentials in the environment.
+    edit_app.post(
+        "/test",
+        response_model_exclude_none=True,
+        response_model_exclude_unset=True,
+    )(api_test)
 
     return edit_app
 
@@ -439,8 +525,15 @@ def edit(
         console.print(f"📄 data contract written to {location}")
 
     url = f"http://{'localhost' if host == '127.0.0.1' else host}:{port}"
+    capability_token = secrets.token_urlsafe(32)
+    editor_url = f"{url}/?{urlencode({EDITOR_CAPABILITY_QUERY: capability_token})}"
+    launch_host = urlparse(url).hostname or host
+    allowed_hosts = [launch_host]
+    if host in {"127.0.0.1", "0.0.0.0", "::1", "::"}:
+        allowed_hosts.extend(["localhost", "127.0.0.1", "::1"])
+    allowed_hosts = list(dict.fromkeys(allowed_hosts))
     console.print(f"Editing: {file_path}")
-    console.print(f"Data Contract Editor running at {url}")
+    console.print(f"Data Contract Editor running at {editor_url}")
     console.print("Press Ctrl+C to stop")
 
     assets_url = resolve_editor_assets_url(editor_version, editor_assets_url)
@@ -454,7 +547,9 @@ def edit(
     edit_app = create_app(
         file_path,
         editor_assets_url=assets_url,
-        open_browser_url=url if open_browser else None,
+        open_browser_url=editor_url if open_browser else None,
         language=language,
+        capability_token=capability_token,
+        allowed_hosts=allowed_hosts,
     )
     uvicorn.run(edit_app, port=port, host=host, log_level="warning")

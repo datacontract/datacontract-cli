@@ -1,7 +1,11 @@
+import sqlglot
+from open_data_contract_standard.model import SchemaObject, SchemaProperty
+from sqlglot import exp
 from typer.testing import CliRunner
 
 from datacontract.cli import app
 from datacontract.data_contract import DataContract
+from datacontract.export.sql_exporter import _to_sql_query
 
 # logging.basicConfig(level=logging.DEBUG, force=True)
 
@@ -59,3 +63,16 @@ select
 from my_table
 """
     assert actual.strip() == expected.strip()
+
+
+def test_to_sql_query_contains_untrusted_names_in_identifiers():
+    table_name = 'orders"\n; DROP TABLE audit; --'
+    column_name = 'value"\n, (SELECT secret FROM audit); --'
+    model = SchemaObject(name=table_name, properties=[SchemaProperty(name=column_name, logicalType="string")])
+
+    statements = sqlglot.parse(_to_sql_query(f"analytics.{table_name}", model, "postgres"), dialect="postgres")
+    identifiers = {identifier.this for statement in statements for identifier in statement.find_all(exp.Identifier)}
+
+    assert len(statements) == 1
+    assert statements[0].find(exp.Drop) is None
+    assert {table_name, column_name} <= identifiers
