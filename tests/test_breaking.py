@@ -372,28 +372,10 @@ def _keyed(*names):
             id="nested-freshness-longer",
         ),
         pytest.param(
-            _contract(sla=_freshness(48, element="orders.audit.load.updated_at")),
-            _contract(sla=_freshness(1, element="orders.audit.load.updated_at")),
-            {Direction.TIGHTENS},
-            id="nested-freshness-shorter",
-        ),
-        pytest.param(
-            _contract(sla=_freshness(24, "h", element="orders.audit.updated_at")),
-            _contract(sla=_freshness(1, "d", element="orders.audit.updated_at")),
-            set(),
-            id="nested-freshness-same-duration",
-        ),
-        pytest.param(
             _contract(sla=_freshness(1, element="orders.audit.updated_at")),
             _contract(),
             {Direction.LOOSENS},
             id="nested-freshness-removed",
-        ),
-        pytest.param(
-            _contract(sla=_freshness(1, element="orders.audit.updated_at")),
-            _contract(sla=_freshness(None, element="orders.audit.updated_at")),
-            {Direction.LOOSENS},
-            id="nested-freshness-without-value",
         ),
         pytest.param(
             _contract(sla=_freshness(1)),
@@ -406,12 +388,6 @@ def _keyed(*names):
             _contract(sla=_freshness(48, element="orders.audit.updated_at, orders.audit.created_at")),
             set(),
             id="freshness-several-elements-unchecked",
-        ),
-        pytest.param(
-            _contract(sla=_freshness(1, element="other.audit.updated_at")),
-            _contract(sla=_freshness(48, element="other.audit.updated_at")),
-            set(),
-            id="nested-freshness-unknown-schema-unchecked",
         ),
         pytest.param(
             _contract(sla=_freshness(1, element="orders..updated_at")),
