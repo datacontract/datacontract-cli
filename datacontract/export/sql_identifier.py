@@ -19,6 +19,9 @@ def sqlglot_dialect(server_type: str) -> str | None:
 
 def sql_identifier(identifier: str, server_type: str, *, always_quote: bool = False) -> str:
     """Render contract text as one identifier in the selected SQL dialect."""
+    if server_type in ("bigquery", "clickhouse"):
+        # Both read a backslash in a quoted name as an escape, which sqlglot doesn't write.
+        identifier = identifier.replace("\\", "\\\\")
     if always_quote and server_type in ("clickhouse", "mysql"):
         return f"`{identifier.replace('`', '``')}`"
     dialect = sqlglot_dialect(server_type)

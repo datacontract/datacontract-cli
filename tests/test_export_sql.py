@@ -85,6 +85,34 @@ CREATE TABLE extracts (
     assert actual == expected
 
 
+def test_to_sql_ddl_databricks_escapes_backslashes_and_quotes_in_comments():
+    actual = DataContract(
+        data_contract_str="""
+apiVersion: v3.1.0
+kind: DataContract
+id: databricks-escaping
+name: Databricks Escaping
+version: 1.0.0
+status: active
+schema:
+- name: extracts
+  description: 'Stored under C:\\'
+  properties:
+  - name: amount
+    logicalType: number
+    description: 'The \\" "raw" amount'
+"""
+    ).export("sql", sql_server_type="databricks")
+    expected = r"""
+-- Data Contract: databricks-escaping
+-- SQL Dialect: databricks
+CREATE OR REPLACE TABLE extracts (
+  amount DECIMAL(38,0) COMMENT "The \\\" \"raw\" amount"
+) COMMENT "Stored under C:\\";
+""".strip()
+    assert actual == expected
+
+
 def test_to_sql_ddl_mysql_comments():
     actual = DataContract(
         data_contract_str="""
@@ -522,6 +550,18 @@ def test_to_sql_ddl_contains_untrusted_names_in_identifiers(server_type):
     assert len(statements) == 1
     assert all(statement.find(exp.Drop) is None for statement in statements)
     assert {table_name, column_name} <= _identifiers(statements)
+
+
+@pytest.mark.parametrize(
+    "server_type, expected",
+    [("bigquery", ["`a\\\\` STRING"]), ("clickhouse", ["`a\\\\` Nullable(String)", 'ORDER BY ("a\\\\")'])],
+)
+def test_a_backslash_in_a_name_is_escaped(server_type, expected):
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a\\", logicalType="string", primaryKey=True)])
+
+    sql = _to_sql_table("t", model, server_type)
+
+    assert all(part in sql for part in expected), sql
 
 
 def test_to_sql_view_contains_untrusted_source_in_identifier():
