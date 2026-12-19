@@ -123,7 +123,7 @@ Run with `--debug` to see the reasons. If the check *does* run but the column is
 - **[`test`](./commands/test.md)** — `freshness` and `retention` run as `slaProperties` checks.
 - **[SodaCL export](./exports/sodacl.md)** — both become Soda freshness and retention checks, for an `element` that is a single `schema.property`; struct fields are skipped.
 - **[Markdown](./exports/markdown.md)**, **[HTML](./exports/html.md)**, and **[Excel](./exports/excel.md)** exports render the full `slaProperties` block, including the properties that are documentation only, and the `customProperties` and `authoritativeDefinitions` an entry may carry since ODCS v3.2.0.
-- **[`changelog`](./commands/changelog.md)** reports added, removed, and changed service levels between two versions.
+- **[`changelog`](./commands/changelog.md)** reports added, removed, and changed service levels between two versions. A property listed more than once, such as a `freshness` per table, is matched by its `element`, else by its `id`.
 
 ## Learn more
 

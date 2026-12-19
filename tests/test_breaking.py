@@ -423,6 +423,14 @@ def _keyed(*names):
             id="repeated-freshness-id-added",
         ),
         pytest.param(
+            _contract(_with_customers(), sla=_freshness(1) + _freshness(24, element="customers.id")),
+            _contract(
+                _with_customers(), sla=_freshness(1, element="orders.id") + _freshness(24, element="customers.id")
+            ),
+            {Direction.LOOSENS, Direction.TIGHTENS},
+            id="repeated-freshness-moved-to-another-column",
+        ),
+        pytest.param(
             _contract(sla=[{"property": "latency", "value": "1s"}]),
             _contract(sla=[{"property": "latency", "value": "5s"}]),
             set(),
