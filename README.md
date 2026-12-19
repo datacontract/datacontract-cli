@@ -279,8 +279,8 @@ A list of available extras:
 | Amazon Athena | `pip install datacontract-cli[athena]` |
 | Avro | `pip install datacontract-cli[avro]` |
 | Azure | `pip install datacontract-cli[azure]` |
-| ClickHouse | `pip install datacontract-cli[clickhouse]` |
 | Google BigQuery | `pip install datacontract-cli[bigquery]` |
+| ClickHouse | `pip install datacontract-cli[clickhouse]` |
 | Databricks | `pip install datacontract-cli[databricks]` (also inside a Databricks Runtime, using the cluster's own Spark session) |
 | DataFrame (Spark) | `pip install datacontract-cli[dataframe]` (PySpark not included — you supply the Spark session) |
 | DBML | `pip install datacontract-cli[dbml]` |
