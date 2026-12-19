@@ -415,6 +415,12 @@ def _keyed(*names):
         ),
         pytest.param(
             _contract(_with_customers(), sla=_freshness(1) + _freshness(24, element="customers.id")),
+            _contract(_with_customers(), sla=_freshness(1)),
+            {Direction.LOOSENS},
+            id="freshness-removed-for-another-table",
+        ),
+        pytest.param(
+            _contract(_with_customers(), sla=_freshness(1) + _freshness(24, element="customers.id")),
             _contract(
                 _with_customers(),
                 sla=[{**_freshness(1)[0], "id": "orders_freshness"}] + _freshness(24, element="customers.id"),

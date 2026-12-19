@@ -160,7 +160,7 @@ class TestNormalize:
         assert normalize(contract)["slaProperties"] == {
             "freshness.orders.updated_at": {"value": 1, "element": "orders.updated_at", "id": "orders_freshness"},
             "freshness.customers_freshness": {"value": 2, "id": "customers_freshness"},
-            "[2]": {"value": 3},
+            "freshness.[2]": {"value": 3},
         }
 
     def test_servers_keyed_by_server(self):

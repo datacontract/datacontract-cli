@@ -52,9 +52,8 @@ def test_changelog_entry_values():
     assert changed[0].new_value == "date"
 
 
-def _freshness_contract(orders_hours: int) -> DataContract:
-    return DataContract(
-        data_contract_str=f"""
+def test_changelog_keeps_repeated_sla_properties_apart():
+    contract = """
 apiVersion: v3.1.0
 kind: DataContract
 id: orders
@@ -70,11 +69,8 @@ slaProperties:
     unit: h
     element: customers.updated_at
 """
-    )
-
-
-def test_changelog_keeps_repeated_sla_properties_apart():
-    result = _freshness_contract(1).changelog(_freshness_contract(48))
+    v1, v2 = (DataContract(data_contract_str=contract.format(orders_hours=hours)) for hours in (1, 48))
+    result = v1.changelog(v2)
     assert [(e.path, e.type, e.old_value, e.new_value) for e in result.entries] == [
         ("slaProperties.freshness.orders.updated_at.value", ChangelogType.updated, "1", "48")
     ]

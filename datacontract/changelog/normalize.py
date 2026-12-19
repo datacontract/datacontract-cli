@@ -125,18 +125,26 @@ def _normalize_sla_properties(items: list[dict]) -> dict:
     for i, item in enumerate(items):
         prop = item.get("property")
         entry = {k: v for k, v in item.items() if k != "property"}
-        key = _repeated_sla_key(prop, entry) if prop is not None and names.count(prop) > 1 else prop
-        result[f"[{i}]" if key is None or key in result else key] = entry
+        if prop is None:
+            key = f"[{i}]"
+        elif names.count(prop) == 1:
+            key = prop
+        else:
+            key = _repeated_sla_key(prop, entry)
+            if key is None or key in result:
+                # Neither element nor id, or the same one twice: keep the position.
+                key = f"{prop}.[{i}]"
+        result[key] = entry
     return result
 
 
 def _pair_sla_properties(slas1: dict, slas2: dict):
     """Key a property listed once like the same property repeated in the other version, so its entry stays paired."""
     for slas, other in ((slas1, slas2), (slas2, slas1)):
-        for prop in [key for key in slas if key not in other and any(k.startswith(f"{key}.") for k in other)]:
-            key = _repeated_sla_key(prop, slas[prop])
-            if key is not None and key not in slas:
-                slas[key] = slas.pop(prop)
+        for prop in [prop for prop in slas if prop not in other]:
+            repeated_key = _repeated_sla_key(prop, slas[prop])
+            if repeated_key in other and repeated_key not in slas:
+                slas[repeated_key] = slas.pop(prop)
 
 
 def _normalize_context(context) -> object:
