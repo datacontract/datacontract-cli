@@ -177,6 +177,8 @@ schema:
 
 The referenced schema must be read in the same run. When `--schema-name` selects only the referencing schema of a file server, the check is reported as a warning.
 
+[`export sql`](exports/sql.md#foreign-keys) writes these foreign keys as constraints for MySQL and Postgres, and [`export sqlalchemy`](exports/sqlalchemy.md) as `ForeignKey`s.
+
 ## Value constraints
 
 `logicalTypeOptions` turns into value checks that behave identically on every backend — the CLI compiles each into dialect-specific SQL.
