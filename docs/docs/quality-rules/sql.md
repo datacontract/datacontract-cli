@@ -88,7 +88,9 @@ The query must return a single value, which is compared using one or more of the
 
 ## The query must be a query
 
-A rule computes a single value from the data, so the query must be a **single read-only statement** — a `SELECT`, a `WITH … SELECT`, a `UNION`, or a parenthesized query. Anything else is reported as a failed check and never sent to the data source: DDL (`CREATE`, `DROP`, `ALTER`), DML (`INSERT`, `UPDATE`, `DELETE`), `COPY`, `ATTACH`, `INSTALL`/`LOAD`, `SET`, `PRAGMA`, `CALL`, and a second statement appended behind a legitimate one.
+A rule computes a single value from the data, so the query must be a **single read-only statement** — a `SELECT`, a `WITH … SELECT`, a `UNION`, or a parenthesized query. Anything else is reported as a failed check and never sent to the data source: DDL (`CREATE`, `DROP`, `ALTER`), DML (`INSERT`, `UPDATE`, `DELETE`), `COPY`, `ATTACH`, `INSTALL`/`LOAD`, `SET`, `PRAGMA`, `CALL`, a write nested in a query (`WITH x AS (DELETE …)`, `SELECT … INTO`), and a second statement appended behind a legitimate one.
+
+On server types that use the `duckdb` dialect, the functions that run SQL given as text (`query`, `json_execute_serialized_sql`, `mysql_query`, `mysql_execute`) are refused as well.
 
 This applies to every data source, and to every way the CLI is run. A data contract is not always written by the person whose credentials execute it.
 

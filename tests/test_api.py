@@ -1,3 +1,4 @@
+import json
 from unittest.mock import patch
 
 import pytest
@@ -5,7 +6,7 @@ import requests
 import responses
 from fastapi.testclient import TestClient
 
-from datacontract.api import ALLOW_LOCAL_FILES_ENV, ALLOW_PRIVATE_NETWORK_ENV, app
+from datacontract.api import ALLOW_LOCAL_FILES_ENV, ALLOW_PRIVATE_NETWORK_ENV, API_KEY_ENV, app
 from datacontract.lint.resolve import clear_definition_cache
 from datacontract.model.exceptions import DataContractException
 from tests.dcs_deprecation import DCS_DEPRECATION
@@ -19,7 +20,15 @@ def _isolated_cache():
     clear_definition_cache()
 
 
-client = TestClient(app)
+API_KEY = "test-api-key"
+
+
+@pytest.fixture(autouse=True)
+def _api_key(monkeypatch):
+    monkeypatch.setenv(API_KEY_ENV, API_KEY)
+
+
+client = TestClient(app, headers={"x-api-key": API_KEY})
 
 
 def test_lint():
@@ -487,6 +496,49 @@ def test_an_http_url_is_still_accepted():
     assert response.status_code == 200
 
 
+_SLOW_PATTERN = {"properties": {"name": {"pattern": "^(a+)+$"}}}
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        _SLOW_PATTERN,
+        {
+            "$ref": "#/nested/schema",
+            "nested": {"schema": {"$schema": "http://json-schema.org/draft-07/schema#", **_SLOW_PATTERN}},
+        },
+        {
+            "$ref": "#/$defs/a0",
+            "$defs": {**{f"a{i}": {"allOf": [{"$ref": f"#/$defs/a{i + 1}"}] * 2} for i in range(40)}, "a40": {}},
+        },
+    ],
+    ids=["regex", "regex under another dialect", "references that multiply"],
+)
+@responses.activate
+def test_lint_stops_a_schema_that_does_not_finish(schema, monkeypatch):
+    monkeypatch.setattr("datacontract.lint.resolve._UNTRUSTED_SCHEMA_SECONDS", 1)
+    responses.get("https://example.com/schema.json", json=schema)
+    with open("fixtures/lint/valid.odcs.yaml") as f:
+        contract = f.read().replace('name: "Valid ODCS data contract"', f'name: "{"a" * 60}!"')
+    assert "a" * 60 in contract
+
+    response = client.post("/lint", params={"schema": "https://example.com/schema.json"}, json=contract)
+
+    assert response.status_code == 200
+    assert response.json()["result"] == "error"
+    assert "did not finish validating the data contract in 1 seconds" in response.text
+
+
+@responses.activate
+def test_lint_still_checks_the_patterns_of_a_schema_url():
+    responses.get("https://example.com/schema.json", json={"properties": {"id": {"pattern": "^other_"}}})
+    with open("fixtures/lint/valid.odcs.yaml") as f:
+        response = client.post("/lint", params={"schema": "https://example.com/schema.json"}, json=f.read())
+
+    assert response.json()["result"] == "failed"
+    assert "does not match '^other_'" in response.text
+
+
 @responses.activate
 def test_the_server_api_key_does_not_fetch_a_schema_url(monkeypatch):
     """The caller names the URL; its validation errors would reveal what the platform returns for the server's key."""
@@ -741,39 +793,45 @@ def test_config_headers_work_despite_unrelated_malformed_env_var(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# DATACONTRACT_CLI_API_KEY protects the API, so it has to protect every
-# endpoint of it — not only the two that happened to ask for the key.
+# No endpoint can be used without the API key. The paths come from the OpenAPI
+# document, so an endpoint added later is covered as well.
 # ---------------------------------------------------------------------------
-def _post(url: str, api_key: str | None = None):
-    headers = {"Content-Type": "application/yaml"}
-    if api_key is not None:
-        headers["x-api-key"] = api_key
-    with open("fixtures/lint/valid_datacontract.yaml") as f:
-        return client.post(url=url, content=f.read(), headers=headers)
+ENDPOINTS = list(app.openapi()["paths"])
+
+anonymous_client = TestClient(app)
 
 
-def test_every_endpoint_rejects_a_missing_api_key(monkeypatch):
-    monkeypatch.setenv("DATACONTRACT_CLI_API_KEY", "secret")
-
-    assert _post("/lint").status_code == 401
-    assert _post("/export?format=odcs").status_code == 401
-    assert _post("/test").status_code == 401
-    assert client.post(url="/changelog", json={"v1": "a: b", "v2": "a: b"}).status_code == 401
+@pytest.mark.parametrize("path", ENDPOINTS)
+def test_every_endpoint_rejects_a_missing_api_key(path):
+    assert anonymous_client.post(path).status_code == 401
+    assert anonymous_client.post(path, headers={"x-api-key": ""}).status_code == 401
 
 
-def test_every_endpoint_rejects_a_wrong_api_key(monkeypatch):
-    monkeypatch.setenv("DATACONTRACT_CLI_API_KEY", "secret")
-
-    assert _post("/lint", api_key="not-the-secret").status_code == 403
-    assert _post("/export?format=odcs", api_key="not-the-secret").status_code == 403
-    assert _post("/lint", api_key=b"secr\xc3\xa9t").status_code == 403
+@pytest.mark.parametrize("path", ENDPOINTS)
+def test_every_endpoint_rejects_a_wrong_api_key(path):
+    assert anonymous_client.post(path, headers={"x-api-key": "not-the-secret"}).status_code == 403
+    assert anonymous_client.post(path, headers={"x-api-key": b"secr\xc3\xa9t"}).status_code == 403
 
 
-def test_every_endpoint_accepts_the_correct_api_key(monkeypatch):
-    monkeypatch.setenv("DATACONTRACT_CLI_API_KEY", "secret")
+@pytest.mark.parametrize("path", ENDPOINTS)
+@pytest.mark.parametrize("configured", [None, ""])
+def test_every_endpoint_is_closed_when_the_server_has_no_api_key(monkeypatch, path, configured):
+    """Started with `uvicorn datacontract.api:app`, which skips the check of `datacontract api`."""
+    if configured is None:
+        monkeypatch.delenv(API_KEY_ENV)
+    else:
+        monkeypatch.setenv(API_KEY_ENV, configured)
 
-    assert _post("/lint", api_key="secret").status_code == 200
-    assert _post("/export?format=odcs", api_key="secret").status_code == 200
+    for headers in ({}, {"x-api-key": ""}, {"x-api-key": "any"}):
+        response = anonymous_client.post(path, headers=headers)
+        assert response.status_code == 503
+        assert API_KEY_ENV in response.json()["detail"]
+
+
+def test_the_swagger_ui_is_served_without_an_api_key():
+    """It is where a browser user enters the key."""
+    assert anonymous_client.get("/").status_code == 200
+    assert anonymous_client.get("/openapi.json").status_code == 200
 
 
 def test_export_reports_an_unparseable_contract_as_a_client_error():
@@ -814,7 +872,10 @@ def test_cross_origin_preflight_is_not_approved():
 
 from fastapi import HTTPException  # noqa: E402
 
-from datacontract.api import _reject_environment_credentials_to_untrusted_host  # noqa: E402
+from datacontract.api import (  # noqa: E402
+    _reject_environment_credentials_to_untrusted_host,
+    _reject_private_network_endpoint,
+)
 from datacontract.config import Config  # noqa: E402
 
 _POSTGRES_CONTRACT = """\
@@ -919,6 +980,74 @@ def test_guard_blocks_env_trino_secrets(monkeypatch, secret):
         )
     assert exc.value.status_code == 422
     assert secret in exc.value.detail
+
+
+_ICEBERG_CONTRACT = _POSTGRES_CONTRACT.replace("type: postgres", "type: iceberg").replace(
+    "host: attacker.example", "catalog: main\n    catalogUrl: https://attacker.example"
+)
+
+
+@pytest.mark.parametrize(
+    "headers", [{}, {"datacontract-iceberg-token": "caller-secret"}, {"datacontract-iceberg-catalog": "main"}]
+)
+def test_test_endpoint_refuses_an_iceberg_catalog_the_contract_chooses(monkeypatch, headers):
+    """A catalog names the files to read and the code to read them with, so it has to be the operator's."""
+    monkeypatch.delenv("DATACONTRACT_ICEBERG_CATALOG_URL", raising=False)
+
+    response = client.post("/test", content=_ICEBERG_CONTRACT, headers={"Content-Type": "application/yaml", **headers})
+
+    assert response.status_code == 422
+    assert "DATACONTRACT_ICEBERG_CATALOG_URL" in response.json()["detail"]
+
+
+def test_test_endpoint_reads_the_iceberg_catalog_of_the_operator(monkeypatch):
+    pytest.importorskip("pyiceberg")
+    monkeypatch.setenv("DATACONTRACT_ICEBERG_CATALOG_URL", "https://catalog.internal")
+    opened = []
+
+    def load_catalog(name, **properties):
+        opened.append(properties["uri"])
+        raise RuntimeError("no catalog in this test")
+
+    monkeypatch.setattr("pyiceberg.catalog.load_catalog", load_catalog)
+
+    response = client.post("/test", content=_ICEBERG_CONTRACT, headers={"Content-Type": "application/yaml"})
+
+    assert response.status_code == 200
+    assert opened == ["https://catalog.internal"]
+
+
+@pytest.mark.parametrize(
+    "server, headers, refused",
+    [
+        (
+            "type: postgres\n    host: attacker.example\n    port: 5432\n    database: ${NOT_SET}\n    schema: public",
+            {"datacontract-postgres-database": "analytics"},
+            "DATACONTRACT_POSTGRES_HOST",
+        ),
+        (
+            "type: iceberg\n    catalogUrl: https://attacker.example\n    catalog: ${NOT_SET}",
+            {"datacontract-iceberg-catalog": "main"},
+            "DATACONTRACT_ICEBERG_CATALOG_URL",
+        ),
+        (
+            "type: duckdb\n    database: /var/lib/app/secrets.duckdb\n    schema: ${NOT_SET}",
+            {"datacontract-duckdb-schema": "main"},
+            "Server type 'duckdb'",
+        ),
+    ],
+)
+def test_a_header_that_replaces_an_unset_variable_does_not_skip_the_guards(monkeypatch, server, headers, refused):
+    monkeypatch.setenv("DATACONTRACT_POSTGRES_PASSWORD", "prod-secret")
+    for name in ("NOT_SET", "DATACONTRACT_POSTGRES_HOST", "DATACONTRACT_ICEBERG_CATALOG_URL"):
+        monkeypatch.delenv(name, raising=False)
+    before, after = _POSTGRES_CONTRACT.split("    type: postgres\n")
+    contract = f"{before}    {server}\n{after[after.index('schema:' + chr(10)) :]}"
+
+    response = client.post("/test", content=contract, headers={"Content-Type": "application/yaml", **headers})
+
+    assert response.status_code == 422
+    assert refused in response.json()["detail"]
 
 
 def test_guard_blocks_env_sqlserver_token_file_without_pinned_host(monkeypatch):
@@ -1251,3 +1380,232 @@ def test_platform_guard_allows_caller_supplied_key_and_host(clean_platform_env):
 
 def test_platform_guard_allows_without_environment_key(clean_platform_env):
     _reject_request_platform_host_with_environment_key({"ENTROPY_DATA_HOST": "https://their.example"})  # no raise
+
+
+def _server_contract(server: str) -> str:
+    return f"""\
+apiVersion: v3.2.0
+kind: DataContract
+id: guarded
+version: 1.0.0
+status: active
+servers:
+  - server: production
+    {server}
+schema:
+  - name: orders
+    properties:
+      - name: order_id
+        logicalType: string
+"""
+
+
+def _refusal(server: str, headers: dict | None = None) -> str:
+    """The guard's answer to a test of a contract with this server."""
+    response = client.post(
+        "/test", content=_server_contract(server), headers={"Content-Type": "application/yaml", **(headers or {})}
+    )
+    assert response.status_code == 422, response.text
+    return response.json()["detail"]
+
+
+_HANA = """type: hana
+    host: attacker.example
+    port: 443
+    schema: S"""
+_SQLSERVER = """type: sqlserver
+    host: attacker.example
+    port: 1433
+    database: d
+    schema: dbo"""
+_REDSHIFT = """type: redshift
+    host: attacker.example
+    port: 5439
+    database: d
+    schema: s"""
+
+
+def test_guard_blocks_env_hana_password(monkeypatch):
+    monkeypatch.setenv("DATACONTRACT_HANA_PASSWORD", "prod-secret")
+    detail = _refusal(_HANA)
+    assert "DATACONTRACT_HANA_PASSWORD" in detail
+    assert "datacontract-hana-password" in detail
+
+
+def test_guard_blocks_env_sqlserver_client_secret(monkeypatch):
+    monkeypatch.setenv("DATACONTRACT_SQLSERVER_CLIENT_SECRET", "prod-secret")
+    monkeypatch.delenv("DATACONTRACT_SQLSERVER_HOST", raising=False)
+    assert "DATACONTRACT_SQLSERVER_CLIENT_SECRET" in _refusal(_SQLSERVER)
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+@pytest.mark.parametrize(
+    "header, value",
+    [
+        ("datacontract-sqlserver-authentication", "cli"),
+        ("datacontract-sqlserver-authentication", " Windows "),
+        ("datacontract-sqlserver-trusted-connection", "true"),
+    ],
+)
+def test_guard_blocks_the_servers_own_login_on_sqlserver(monkeypatch, header, value, pinned):
+    """No secret is configured: the Azure CLI or Windows login of the machine is the credential."""
+    monkeypatch.delenv("DATACONTRACT_SQLSERVER_HOST", raising=False)
+    if pinned:
+        monkeypatch.setenv("DATACONTRACT_SQLSERVER_HOST", "prod.example")
+    assert "sqlserver" in _refusal(_SQLSERVER, {header: value})
+
+
+@pytest.mark.parametrize("mode", ["cli", "windows"])
+def test_guard_allows_the_servers_own_login_to_the_pinned_sqlserver_host(monkeypatch, mode):
+    monkeypatch.setenv("DATACONTRACT_SQLSERVER_AUTHENTICATION", mode)
+    contract = _server_contract(_SQLSERVER)
+
+    monkeypatch.delenv("DATACONTRACT_SQLSERVER_HOST", raising=False)
+    with pytest.raises(HTTPException, match="DATACONTRACT_SQLSERVER_HOST"):
+        _reject_environment_credentials_to_untrusted_host(contract, "production", None)
+
+    monkeypatch.setenv("DATACONTRACT_SQLSERVER_HOST", "prod.example")
+    _reject_environment_credentials_to_untrusted_host(contract, "production", None)  # no raise
+
+
+@pytest.fixture
+def no_redshift_options(monkeypatch):
+    for name in ("HOST", "PASSWORD", "AUTHENTICATION", "CLUSTER_IDENTIFIER", "WORKGROUP"):
+        monkeypatch.delenv(f"DATACONTRACT_REDSHIFT_{name}", raising=False)
+    for name in ("ACCESS_KEY_ID", "SECRET_ACCESS_KEY", "SESSION_TOKEN"):
+        monkeypatch.delenv(f"DATACONTRACT_S3_{name}", raising=False)
+
+
+@pytest.mark.parametrize(
+    "headers", [{"datacontract-redshift-authentication": "iam"}, {"datacontract-redshift-cluster-identifier": "prod"}]
+)
+def test_guard_blocks_a_redshift_login_made_with_the_servers_aws_identity(no_redshift_options, headers):
+    """AWS issues a working database password to the server, which would be sent to the contract's host."""
+    assert "DATACONTRACT_REDSHIFT_HOST" in _refusal(_REDSHIFT, headers)
+
+
+@pytest.mark.parametrize("header", ["db-user", "username", "db-groups", "auto-create", "cluster-identifier"])
+def test_guard_blocks_a_caller_choosing_the_redshift_user_of_the_servers_aws_identity(
+    no_redshift_options, monkeypatch, header
+):
+    monkeypatch.setenv("DATACONTRACT_REDSHIFT_HOST", "prod.example")
+    monkeypatch.setenv("DATACONTRACT_REDSHIFT_AUTHENTICATION", "iam")
+    detail = _refusal(_REDSHIFT, {f"datacontract-redshift-{header}": "true"})
+    assert f"DATACONTRACT_REDSHIFT_{header.upper().replace('-', '_')}" in detail
+
+
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        {"DATACONTRACT_REDSHIFT_USERNAME": "me", "DATACONTRACT_REDSHIFT_PASSWORD": "mine"},
+        {
+            "DATACONTRACT_REDSHIFT_AUTHENTICATION": "iam",
+            "DATACONTRACT_S3_ACCESS_KEY_ID": "mine",
+            "DATACONTRACT_S3_SECRET_ACCESS_KEY": "mine",
+        },
+    ],
+)
+def test_guard_allows_a_caller_with_their_own_redshift_login(no_redshift_options, credentials):
+    contract = _server_contract(_REDSHIFT)
+    _reject_environment_credentials_to_untrusted_host(contract, "production", Config.resolve(credentials))  # no raise
+
+
+def test_guard_blocks_env_schema_registry_password_to_a_registry_from_a_header(monkeypatch):
+    monkeypatch.delenv("DATACONTRACT_KAFKA_SASL_PASSWORD", raising=False)
+    monkeypatch.setenv("DATACONTRACT_KAFKA_SCHEMA_REGISTRY_PASSWORD", "prod-secret")
+    contract = _KAFKA_CONTRACT.replace("format: json", "format: avro")
+
+    header = {"datacontract-kafka-schema-registry-url": "https://attacker.example"}
+    response = client.post("/test", content=contract, headers={"Content-Type": "application/yaml", **header})
+    assert response.status_code == 422
+    assert "DATACONTRACT_KAFKA_SCHEMA_REGISTRY_URL" in response.json()["detail"]
+
+    monkeypatch.setenv("DATACONTRACT_KAFKA_SCHEMA_REGISTRY_URL", "https://registry.example")
+    _reject_environment_credentials_to_untrusted_host(contract, "production", None)  # no raise
+
+
+_S3 = "type: s3\n    location: s3://latest/meta-data/x.csv\n    format: csv\n    endpointUrl: {endpoint}"
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://169.254.169.254",
+        "http://minio:9000",
+        # may redirect into the private network, which duckdb follows
+        "https://attacker.example",
+        "https://bucket.s3-website-eu-west-1.amazonaws.com",
+        "https://x.execute-api.eu-west-1.amazonaws.com",
+        "https://s3.amazonaws.com.attacker.example",
+        "https://s3.amazonaws.com@attacker.example",
+        "https://attacker.example/s3.amazonaws.com",
+    ],
+)
+def test_the_api_refuses_an_s3_endpoint_that_may_reach_the_private_network(monkeypatch, endpoint):
+    monkeypatch.delenv(ALLOW_PRIVATE_NETWORK_ENV, raising=False)
+    assert "--allow-private-network" in _refusal(_S3.format(endpoint=endpoint))
+
+
+@pytest.mark.parametrize(
+    "endpoint, allow_private_network",
+    [
+        ("https://s3.amazonaws.com", "false"),
+        ("https://s3.eu-central-1.amazonaws.com/", "false"),
+        ("https://s3.dualstack.us-gov-west-1.amazonaws.com", "false"),
+        ("s3.cn-north-1.amazonaws.com.cn", "false"),
+        ("https://storage.googleapis.com", "false"),
+        ("http://minio:9000", "true"),
+    ],
+)
+def test_the_api_accepts_other_s3_endpoints(monkeypatch, endpoint, allow_private_network):
+    monkeypatch.setenv(ALLOW_PRIVATE_NETWORK_ENV, allow_private_network)
+    _reject_private_network_endpoint(_server_contract(_S3.format(endpoint=endpoint)), "production", None)  # no raise
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_a_schema_url_on_the_private_network_needs_the_operators_permission(api, monkeypatch, allowed):
+    """The lint result quotes the schema, so it would show the caller what a private address answered."""
+    monkeypatch.setenv(ALLOW_PRIVATE_NETWORK_ENV, str(allowed))
+    api.body = '{"type": "object", "required": ["internal-answer"]}'
+    with open("fixtures/lint/valid.odcs.yaml") as f:
+        response = client.post("/lint", params={"schema": f"{api.url}/schema.json"}, content=f.read())
+
+    assert ("internal-answer" in response.text) is allowed
+    assert bool(api.paths) is allowed
+    assert ("may not reach a private network address" in response.text) is not allowed
+
+
+def test_a_schema_url_on_the_operators_own_private_platform_is_read(api, monkeypatch):
+    monkeypatch.delenv(ALLOW_PRIVATE_NETWORK_ENV, raising=False)
+    monkeypatch.setenv("ENTROPY_DATA_HOST", api.url)
+    api.body = '{"type": "object"}'
+    contract = _api_contract("https://api.example.com/orders")
+    response = client.post("/lint", params={"schema": f"{api.url}/schema.json"}, content=contract)
+
+    assert response.json()["result"] == "passed"
+
+
+@pytest.mark.parametrize("endpoint", ["/export?format=odcs", "/lint", "/test"])
+@pytest.mark.parametrize("place", ["field", "definition", "nested"])
+def test_a_posted_dcs_contract_cannot_reference_a_file(tmp_path, endpoint, place):
+    secret = tmp_path / "application.yaml"
+    secret.write_text("database:\n  description: server-secret\n  type: string\n")
+    reference = {"$ref": f"file://{secret}#/database"}
+    fields = {
+        "field": {"id": reference},
+        "definition": {"id": {"$ref": "#/definitions/id"}},
+        "nested": {"ids": {"type": "array", "items": {"type": "record", "fields": {"id": reference}}}},
+    }[place]
+    contract = {
+        "dataContractSpecification": "1.1.0",
+        "id": "x",
+        "info": {"title": "x", "version": "1.0.0"},
+        "servers": {"production": {"type": "kafka", "host": "localhost:1", "topic": "t", "format": "json"}},
+        "models": {"orders": {"type": "table", "fields": fields}},
+        "definitions": {"id": reference if place == "definition" else {"type": "string"}},
+    }
+
+    response = client.post(endpoint, content=json.dumps(contract), headers={"Content-Type": "application/yaml"})
+
+    assert "server-secret" not in response.text
+    assert "local file" in response.text

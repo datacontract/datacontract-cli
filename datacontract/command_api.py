@@ -3,7 +3,7 @@ import os
 import typer
 from typing_extensions import Annotated
 
-from datacontract.cli import app, debug_option, enable_debug_logging
+from datacontract.cli import app, console, debug_option, enable_debug_logging
 from datacontract.config.variables import CONTRACT_VARIABLES_ENV
 
 
@@ -61,8 +61,8 @@ def api(
         bool | None,
         typer.Option(
             "--allow-private-network/--no-allow-private-network",
-            help="Let a posted data contract's API requests (servers[].type: api) reach private network addresses, "
-            "such as localhost or the cloud metadata endpoint. Off by default.",
+            help="Let a posted data contract's API requests (servers[].type: api), S3 endpoint and /lint schema URL "
+            "reach private network addresses, such as localhost or the cloud metadata endpoint. Off by default.",
         ),
     ] = None,
     debug: debug_option = None,
@@ -73,9 +73,8 @@ def api(
     The OpenAPI documentation as Swagger UI is available on http://localhost:4242.
     You can execute the commands directly from the Swagger UI.
 
-    To protect the API, you can set the environment variable DATACONTRACT_CLI_API_KEY to a secret API key.
-    To authenticate, requests must include the header 'x-api-key' with the correct API key.
-    This is highly recommended, as data contract tests may be subject to SQL injections or leak sensitive information.
+    The API requires an API key: set the environment variable DATACONTRACT_CLI_API_KEY to a secret value,
+    otherwise the server does not start. Requests must include the header 'x-api-key' with that value.
 
     To connect to servers (such as a Snowflake data source), set the credentials as environment variables as documented in
     https://cli.datacontract.com/configuration
@@ -86,7 +85,7 @@ def api(
     enable_debug_logging(debug)
 
     # Passed through the environment, which survives uvicorn's --reload respawn.
-    from datacontract.api import ALLOW_LOCAL_FILES_ENV, ALLOW_PRIVATE_NETWORK_ENV
+    from datacontract.api import ALLOW_LOCAL_FILES_ENV, ALLOW_PRIVATE_NETWORK_ENV, API_KEY_ENV
 
     if contract_variables is not None:
         os.environ[CONTRACT_VARIABLES_ENV] = contract_variables
@@ -95,13 +94,21 @@ def api(
     if allow_private_network is not None:
         os.environ[ALLOW_PRIVATE_NETWORK_ENV] = "true" if allow_private_network else "false"
 
+    uvicorn_args = _get_uvicorn_arguments(port, host, reload, ctx)
+    # uvicorn loads an env_file itself, so a key in it is not visible here yet.
+    if not os.getenv(API_KEY_ENV) and "env_file" not in uvicorn_args:
+        console.print(
+            f"[red]The API requires an API key. Set the environment variable {API_KEY_ENV} to a secret value, "
+            "such as a random UUID. Requests must send it in the header 'x-api-key'.[/red]"
+        )
+        raise typer.Exit(code=1)
+
     import uvicorn
     from uvicorn.config import LOGGING_CONFIG
 
     log_config = LOGGING_CONFIG
     log_config["root"] = {"level": "INFO", "handlers": ["default"]}
 
-    uvicorn_args = _get_uvicorn_arguments(port, host, reload, ctx)
     # Add the log config
     uvicorn_args["log_config"] = log_config
     # Run uvicorn

@@ -5,7 +5,7 @@ import os
 import pytest
 from typer.testing import CliRunner
 
-from datacontract.api import ALLOW_LOCAL_FILES_ENV
+from datacontract.api import ALLOW_LOCAL_FILES_ENV, API_KEY_ENV
 from datacontract.cli import app
 from datacontract.config.variables import CONTRACT_VARIABLES_ENV
 
@@ -18,6 +18,7 @@ def uvicorn(monkeypatch):
     for name in (CONTRACT_VARIABLES_ENV, ALLOW_LOCAL_FILES_ENV):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
+    monkeypatch.setenv(API_KEY_ENV, "test-api-key")
     import uvicorn as uvicorn_module
 
     monkeypatch.setattr(uvicorn_module, "run", lambda **kwargs: None)
