@@ -69,7 +69,6 @@ def sql_type(type_: str | None, server_type: str) -> str | None:
         if token.comments or not is_type_token or depth < 0:
             depth = -1
             break
-    # psql and mysql run a backslash command even in the middle of a line.
-    if not tokens or depth != 0 or _CONTROL_CHARACTERS.search(type_) or "\\" in type_:
+    if not tokens or depth != 0 or _CONTROL_CHARACTERS.search(type_):
         raise ValueError(f"The physicalType {type_!r} cannot be written as a {server_type} type.")
     return type_

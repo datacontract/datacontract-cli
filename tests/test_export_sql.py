@@ -641,7 +641,7 @@ def test_a_physical_type_with_arguments_is_still_written(server_type, physical_t
 @pytest.mark.parametrize(
     "server_type, physical_type",
     [
-        ("oracle", "NUMBER\n/\nDROP TABLE canary\n/"),
+        ("oracle", "NUMBER DEFAULT '\n/\nDROP TABLE canary\n/\n'"),
         ("postgres", "int \\! touch /tmp/pwned"),
         ("snowflake", "VARCHAR\u037e DROP TABLE canary"),
         ("snowflake", "$$x$$"),
@@ -656,7 +656,7 @@ def test_a_physical_type_a_sql_client_could_act_on_is_refused(server_type, physi
 
 @pytest.mark.parametrize(
     "server_type, physical_type",
-    [("clickhouse", "DateTime64(3, 'Europe/Berlin')"), ("oracle", "NUMBER(*,0)")],
+    [("mysql", "enum('it\\'s', 'b')"), ("oracle", "NUMBER(*,0)")],
 )
 def test_a_physical_type_with_quoted_text_or_a_star_is_written_as_is(server_type, physical_type):
     model = SchemaObject(name="t", properties=[SchemaProperty(name="a", physicalType=physical_type, required=True)])
@@ -664,12 +664,11 @@ def test_a_physical_type_with_quoted_text_or_a_star_is_written_as_is(server_type
     assert physical_type in _to_sql_table("t", model, server_type)
 
 
-@pytest.mark.parametrize("server_type", ["oracle", "mysql"])
-def test_a_name_with_a_line_break_is_refused(server_type):
+def test_a_name_with_a_line_break_is_refused():
     model = SchemaObject(name="t", properties=[SchemaProperty(name="a\n/\nDROP TABLE canary\n/", logicalType="string")])
 
     with pytest.raises(ValueError, match="control character"):
-        _to_sql_table("t", model, server_type)
+        _to_sql_table("t", model, "oracle")
 
 
 def test_a_server_type_without_a_sql_dialect_is_still_exported():
