@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `datacontract breaking` grades changes to a freshness service level on a field inside a struct, such as `orders.audit.updated_at`, like one on a top-level column, instead of reporting them as info
 
+### Security
+- `datacontract export`:
+  - `sql` refuses a `physicalType` with a line break, a backslash or anything else that is not part of a type
+  - `sql`, `sql-query` and the nested types of other exports refuse names with a line break or another control character
+- Errors are printed to stderr instead of stdout
+
 ## [1.3.0] - 2026-12-18
 
 **Before you upgrade:** this release has breaking changes, mostly for `datacontract api`. Look for the entries marked **breaking**.
