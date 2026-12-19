@@ -502,8 +502,8 @@ def _identifiers(statements: list[exp.Expression]) -> set[str]:
 
 @pytest.mark.parametrize("server_type", SQL_EXPORT_DIALECTS)
 def test_to_sql_ddl_contains_untrusted_names_in_identifiers(server_type):
-    table_name = 'orders"`]\n); DROP TABLE audit; --'
-    column_name = 'value"`]\n integer); DROP TABLE audit; --'
+    table_name = 'orders"`]); DROP TABLE audit; --'
+    column_name = 'value"`] integer); DROP TABLE audit; --'
     model = SchemaObject(
         name=table_name,
         properties=[
@@ -525,7 +525,7 @@ def test_to_sql_ddl_contains_untrusted_names_in_identifiers(server_type):
 
 
 def test_to_sql_view_contains_untrusted_source_in_identifier():
-    source_name = 'orders"`]\n; DROP TABLE audit; --'
+    source_name = 'orders"`]; DROP TABLE audit; --'
     model = SchemaObject(
         name="orders_view",
         physicalType="view",
@@ -547,7 +547,7 @@ def test_to_sql_view_contains_untrusted_source_in_identifier():
 
 @pytest.mark.parametrize("server_type", ["databricks", "bigquery", "clickhouse"])
 def test_to_sql_ddl_contains_nested_names_in_identifiers(server_type):
-    nested_name = 'nested"`]\n; DROP TABLE audit; --'
+    nested_name = 'nested"`]; DROP TABLE audit; --'
     model = SchemaObject(
         name="events",
         properties=[
@@ -567,9 +567,9 @@ def test_to_sql_ddl_contains_nested_names_in_identifiers(server_type):
 
 
 def test_to_sql_table_function_contains_untrusted_names_in_identifiers():
-    function_name = 'orders"`]\n; DROP TABLE audit; --'
-    argument_name = 'start"`]\n); DROP TABLE audit; --'
-    column_name = 'result"`]\n>; DROP TABLE audit; --'
+    function_name = 'orders"`]; DROP TABLE audit; --'
+    argument_name = 'start"`]); DROP TABLE audit; --'
+    column_name = 'result"`]>; DROP TABLE audit; --'
     model = SchemaObject(
         name=function_name,
         physicalType="table_valued_function",
@@ -636,6 +636,39 @@ def test_a_physical_type_with_arguments_is_still_written(server_type, physical_t
     model = SchemaObject(name="t", properties=[SchemaProperty(name="a", physicalType=physical_type, required=True)])
 
     assert "CREATE" in _to_sql_table("t", model, server_type)
+
+
+@pytest.mark.parametrize(
+    "server_type, physical_type",
+    [
+        ("oracle", "NUMBER DEFAULT '\n/\nDROP TABLE canary\n/\n'"),
+        ("postgres", "int \\! touch /tmp/pwned"),
+        ("snowflake", "VARCHAR\u037e DROP TABLE canary"),
+        ("snowflake", "$$x$$"),
+    ],
+)
+def test_a_physical_type_a_sql_client_could_act_on_is_refused(server_type, physical_type):
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a", physicalType=physical_type)])
+
+    with pytest.raises(ValueError, match="cannot be written as a"):
+        _to_sql_table("t", model, server_type)
+
+
+@pytest.mark.parametrize(
+    "server_type, physical_type",
+    [("mysql", "enum('it\\'s', 'b')"), ("oracle", "NUMBER(*,0)")],
+)
+def test_a_physical_type_with_quoted_text_or_a_star_is_written_as_is(server_type, physical_type):
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a", physicalType=physical_type, required=True)])
+
+    assert physical_type in _to_sql_table("t", model, server_type)
+
+
+def test_a_name_with_a_line_break_is_refused():
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a\n/\nDROP TABLE canary\n/", logicalType="string")])
+
+    with pytest.raises(ValueError, match="control character"):
+        _to_sql_table("t", model, "oracle")
 
 
 def test_a_server_type_without_a_sql_dialect_is_still_exported():

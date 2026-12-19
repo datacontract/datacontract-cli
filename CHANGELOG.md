@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `datacontract export sql` refuses a `physicalType` with a line break or anything else that is not part of a type (#1952)
+- Names with a line break or another control character are refused by `datacontract export sql` and `sql-query`, and in Databricks, BigQuery and ClickHouse struct types (#1952)
+- Errors that offer `--debug` for the full traceback are printed to stderr instead of stdout (#1952)
+
 ### Fixed
 - `datacontract breaking` grades changes to a freshness service level on a field inside a struct, such as `orders.audit.updated_at`, like one on a top-level column, instead of reporting them as info
 
