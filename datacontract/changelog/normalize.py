@@ -43,7 +43,7 @@ Example (schema list, inserting "customers" before "orders"):
 Current hardcoded natural keys:
 schema[]                                SchemaObject   -> .name     (required: [name])
 schema[].properties[]                   SchemaProperty -> .name     (required: [name], recursive)
-slaProperties[]                          SLAProperty    -> .property
+slaProperties[]                          SLAProperty    -> .property; a repeated property by .id, else property.element
 slaProperties[].customProperties[]       CustomProperty -> .property
 slaProperties[].authoritativeDefinitions[] AuthoritativeDefinition -> .url
 schema[].properties[].enum[]             EnumValue      -> .value (or .id)
@@ -107,6 +107,29 @@ def _normalize_keyed(items: list[dict], *keys: str) -> dict:
         key = next((str(item[k]) for k in keys if item.get(k) is not None), None) or f"[{i}]"
         result[key] = item
     return result
+
+
+def _normalize_sla_properties(items: list[dict], repeated: set[str]) -> dict:
+    """Key SLA properties by .property; one listed more than once by .id, else by property and element.
+
+    A repeated property keeps its property field, as its key does not name it.
+    """
+    result = {}
+    for i, item in enumerate(items):
+        prop = item.get("property")
+        if prop in repeated:
+            key = item.get("id") or (f"{prop}.{item['element']}" if item.get("element") else None)
+            entry = dict(item)
+        else:
+            key, entry = prop, {k: v for k, v in item.items() if k != "property"}
+        result[f"[{i}]" if key is None or str(key) in result else str(key)] = entry
+    return result
+
+
+def _repeated_sla_properties(contract: dict) -> set[str]:
+    items = contract.get("slaProperties")
+    names = [item.get("property") for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+    return {name for name in names if name is not None and names.count(name) > 1}
 
 
 def _normalize_context(context) -> object:
@@ -205,13 +228,16 @@ def _normalize_property_children(entry: dict) -> dict:
     return entry
 
 
-def normalize(contract: dict) -> dict:
+def normalize(contract: dict, repeated_sla_properties: set[str] | None = None) -> dict:
     """Convert named lists to dicts keyed by their natural key field.
 
-    See headers comments for more details.
+    See headers comments for more details. ``repeated_sla_properties`` are the SLA properties
+    to key by id or element; by default those the contract lists more than once.
 
     """
     out = dict(contract)
+    if repeated_sla_properties is None:
+        repeated_sla_properties = _repeated_sla_properties(contract)
 
     if "schema" in out and isinstance(out["schema"], list):
         normalized_schema = {}
@@ -225,7 +251,7 @@ def normalize(contract: dict) -> dict:
         out["schema"] = normalized_schema
 
     if "slaProperties" in out and isinstance(out["slaProperties"], list):
-        sla_properties = _normalize_by(out["slaProperties"], "property")
+        sla_properties = _normalize_sla_properties(out["slaProperties"], repeated_sla_properties)
         for entry in sla_properties.values():
             if isinstance(entry.get("customProperties"), list):
                 entry["customProperties"] = _normalize_by(entry["customProperties"], "property")
@@ -280,8 +306,10 @@ def normalize(contract: dict) -> dict:
 
 
 def normalize_pair(v1: dict, v2: dict) -> tuple[dict, dict]:
-    """Normalize two versions of a contract, giving each quality rule the same key in both."""
-    n1, n2 = normalize(v1), normalize(v2)
+    """Normalize two versions of a contract, giving each quality rule and SLA property the same key in both."""
+    # A property repeated in one version only is keyed by element in both, so the entry it had stays paired.
+    repeated = _repeated_sla_properties(v1) | _repeated_sla_properties(v2)
+    n1, n2 = normalize(v1, repeated), normalize(v2, repeated)
     _pair_owners(n1.get("schema"), n2.get("schema"))
     return n1, n2
 
