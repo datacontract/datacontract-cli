@@ -149,6 +149,20 @@ class TestNormalize:
         assert "availability" in result["slaProperties"]
         assert result["slaProperties"]["availability"] == {"value": "99.9%"}
 
+    def test_repeated_sla_properties_keyed_by_element_or_id(self):
+        contract = _contract(
+            slaProperties=[
+                {"property": "freshness", "value": 1, "element": "orders.updated_at", "id": "orders_freshness"},
+                {"property": "freshness", "value": 2, "id": "customers_freshness"},
+                {"property": "freshness", "value": 3},
+            ]
+        )
+        assert normalize(contract)["slaProperties"] == {
+            "freshness.orders.updated_at": {"value": 1, "element": "orders.updated_at", "id": "orders_freshness"},
+            "freshness.customers_freshness": {"value": 2, "id": "customers_freshness"},
+            "freshness.[2]": {"value": 3},
+        }
+
     def test_servers_keyed_by_server(self):
         contract = _contract(
             servers=[

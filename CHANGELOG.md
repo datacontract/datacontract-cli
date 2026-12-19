@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `datacontract breaking` grades changes to a freshness service level on a field inside a struct, such as `orders.audit.updated_at`, like one on a top-level column, instead of reporting them as info
+- `datacontract breaking` and `datacontract changelog` compare each entry of an SLA property listed more than once, such as a freshness per table, instead of only the last one (#1903 @SreeramaYeshwanthGowd)
 
 ## [1.3.0] - 2026-12-18
 
