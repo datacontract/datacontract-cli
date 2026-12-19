@@ -308,7 +308,9 @@ def test_error_message_keeps_bracketed_text(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         cli.main()
 
-    assert "botocore[crt]" in capsys.readouterr().out
+    output = capsys.readouterr()
+    assert "botocore[crt]" in output.err
+    assert output.out == ""
 
 
 def test_a_failed_import_links_its_guide(monkeypatch, capsys):
@@ -319,7 +321,7 @@ def test_a_failed_import_links_its_guide(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         cli.main()
 
-    assert "See https://cli.datacontract.com/imports/sql" in capsys.readouterr().out
+    assert "See https://cli.datacontract.com/imports/sql" in capsys.readouterr().err
 
 
 def test_test_publish_empty_string_skips_publish(monkeypatch):
