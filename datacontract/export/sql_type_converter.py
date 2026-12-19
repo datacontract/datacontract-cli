@@ -4,6 +4,7 @@ from typing import Any, Dict, Optional, Protocol, Union
 
 from open_data_contract_standard.model import SchemaProperty
 
+from datacontract.export.sql_identifier import sql_identifier
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.map_type import get_map_key, get_map_value
 from datacontract.model.vector_type import is_double, vector_dimensions, vector_element_type
@@ -539,6 +540,7 @@ def convert_to_databricks(field: Union[SchemaProperty, FieldLike]) -> None | str
         nested_fields = []
         for nested_field_name, nested_field in _get_nested_fields(field).items():
             nested_field_type = convert_to_databricks(nested_field)
+            nested_field_name = sql_identifier(nested_field_name, "databricks")
             nested_fields.append(f"{nested_field_name}:{nested_field_type}")
         return f"STRUCT<{','.join(nested_fields)}>"
     if base_type in ["bytes", "binary"]:
@@ -822,6 +824,7 @@ def convert_type_to_bigquery(field: Union[SchemaProperty, FieldLike]) -> None | 
         nested_fields = []
         for nested_field_name, nested_field in _get_nested_fields(field).items():
             nested_field_type = convert_type_to_bigquery(nested_field)
+            nested_field_name = sql_identifier(nested_field_name, "bigquery")
             nested_fields.append(f"{nested_field_name} {nested_field_type}")
         return f"STRUCT<{', '.join(nested_fields)}>"
 
@@ -1051,6 +1054,7 @@ def convert_type_to_clickhouse(field: Union[SchemaProperty, FieldLike]) -> None 
         nested_fields = []
         for nested_field_name, nested_field in _get_nested_fields(field).items():
             nested_field_type = convert_type_to_clickhouse(nested_field)
+            nested_field_name = sql_identifier(nested_field_name, "clickhouse")
             nested_fields.append(f"{nested_field_name} {nested_field_type}")
         return f"Tuple({', '.join(nested_fields)})"
 

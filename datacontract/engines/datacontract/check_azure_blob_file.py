@@ -20,6 +20,7 @@ from datacontract.config import Config
 from datacontract.engines.checks.check_filter import CheckFilter
 from datacontract.engines.checks.create_checks import quality_definition_yaml
 from datacontract.engines.checks.dimensions import default_dimension
+from datacontract.engines.ibis.connections.duckdb_connection import check_remote_location
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import Check, ResultEnum, Run
 
@@ -79,6 +80,7 @@ def check_azure_blob_file(
     quality_ids: set[str] | None = None,
     tags: set[str] | None = None,
     config: Config | None = None,
+    untrusted_contract: bool = False,
 ) -> None:
     """Run Azure Blob Storage metadata checks for the schemas of a server with ``format: metadata``.
 
@@ -114,7 +116,9 @@ def check_azure_blob_file(
         return
 
     try:
-        blob_service_client = _build_blob_service_client(location, Config.resolve(config))
+        if untrusted_contract:
+            check_remote_location(server)
+        blob_service_client = _build_blob_service_client(location, Config.resolve(config), untrusted_contract)
     except Exception as exc:
         _append_check(
             run,
@@ -431,7 +435,7 @@ def _check_file_count_quality(
 # ---------------------------------------------------------------------------
 
 
-def _build_blob_service_client(location: str, config: Config) -> "BlobServiceClient":
+def _build_blob_service_client(location: str, config: Config, untrusted_contract: bool = False) -> "BlobServiceClient":
     """Create a ``BlobServiceClient`` using available credentials."""
     try:
         from azure.storage.blob import BlobServiceClient
@@ -481,6 +485,12 @@ def _build_blob_service_client(location: str, config: Config) -> "BlobServiceCli
         )
         return BlobServiceClient(account_url=account_url, credential=credential)
 
+    if untrusted_contract:
+        # The default credential would read with the host's own identity from any account an untrusted contract names
+        config.get_azure_tenant_id(required=True)
+        config.get_azure_client_id(required=True)
+        config.get_azure_client_secret(required=True)
+
     # 4. DefaultAzureCredential (managed identity, CLI, workload identity, …)
     try:
         from azure.identity import DefaultAzureCredential
@@ -516,7 +526,8 @@ def _account_url_from_location(location: str) -> str:
     if parsed.scheme in ("wasbs", "wasb", "azure"):
         m = re.match(r"[^@]+@(.+)", parsed.netloc)
         if m:
-            return f"https://{m.group(1)}"
+            host = m.group(1)
+            return f"https://{host}" if "." in host else f"https://{host}.blob.core.windows.net"
 
     # Fallback: return the bare location as-is and let the SDK handle it
     return location

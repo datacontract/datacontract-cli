@@ -9,6 +9,8 @@ from typer.testing import CliRunner
 from datacontract.cli import app
 from datacontract.command_edit import (
     BUNDLED_EDITOR_ASSETS_DIR,
+    EDITOR_CAPABILITY_HEADER,
+    EDITOR_CAPABILITY_QUERY,
     create_app,
     editor_ai_config,
     local_copy_filename,
@@ -22,6 +24,7 @@ name: Orders
 version: 1.0.0
 status: active
 """
+EDITOR_TOKEN = "test-editor-capability"
 
 
 @pytest.fixture
@@ -33,17 +36,26 @@ def contract_file(tmp_path) -> Path:
 
 @pytest.fixture
 def client(contract_file) -> TestClient:
-    return TestClient(create_app(contract_file))
+    return _editor_client(contract_file)
+
+
+def _editor_client(contract_file: Path, **app_kwargs) -> TestClient:
+    edit_app = create_app(contract_file, capability_token=EDITOR_TOKEN, **app_kwargs)
+    return TestClient(edit_app, headers={EDITOR_CAPABILITY_HEADER: EDITOR_TOKEN})
 
 
 def test_edit_offers_to_initialize_a_missing_file(tmp_path):
     runner = CliRunner()
     file_path = tmp_path / "new.yaml"
-    with patch("uvicorn.run") as mock_run:
+    with (
+        patch("datacontract.command_edit.secrets.token_urlsafe", return_value=EDITOR_TOKEN),
+        patch("uvicorn.run") as mock_run,
+    ):
         result = runner.invoke(app, ["edit", str(file_path), "--no-open"], input="y\n")
     assert result.exit_code == 0
     # the file is initialized with the init template before the editor starts
     assert "apiVersion" in file_path.read_text(encoding="utf-8")
+    assert f"?{EDITOR_CAPABILITY_QUERY}={EDITOR_TOKEN}" in result.output
     mock_run.assert_called_once()
 
 
@@ -124,6 +136,8 @@ def test_index_serves_editor_page(client, contract_file):
     response = client.get("/")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["referrer-policy"] == "no-referrer"
     # assets must be loaded same-origin (proxied), otherwise Monaco workers fail
     assert "/editor/datacontract-editor.es.js" in response.text
     assert "/editor/datacontract-editor.css" in response.text
@@ -136,6 +150,9 @@ def test_index_serves_editor_page(client, contract_file):
     assert "onCancel" in response.text
     # the editor's test runner must point back to this server
     assert "dataContractCliApiServerUrl: window.location.origin" in response.text
+    assert f"apiKey: {json.dumps(EDITOR_TOKEN)}" in response.text
+    assert f"'X-API-KEY': {json.dumps(EDITOR_TOKEN)}" in response.text
+    assert "window.history.replaceState" in response.text
     # saving must give feedback via the editor's toast notifications
     assert "addNotification" in response.text
     assert "type: 'success'" in response.text
@@ -150,7 +167,7 @@ def test_index_without_language_leaves_the_editor_default(client):
 
 
 def test_index_with_language_passes_the_locale_to_the_editor(contract_file):
-    response = TestClient(create_app(contract_file, language="sv")).get("/")
+    response = _editor_client(contract_file, language="sv").get("/")
     assert 'locale: "sv",' in response.text
     assert '<html lang="sv">' in response.text
     assert '"Sparade " + ' in response.text
@@ -225,7 +242,11 @@ def test_write_file(client, contract_file):
     response = client.put(
         "/api/files/datacontract.yaml",
         content=updated,
-        headers={"Content-Type": "text/yaml"},
+        headers={
+            "Content-Type": "text/yaml",
+            "Origin": "http://testserver",
+            "Sec-Fetch-Site": "same-origin",
+        },
     )
     assert response.status_code == 200
     assert response.json() == {"success": True, "filename": "datacontract.yaml"}
@@ -250,13 +271,103 @@ def test_test_endpoint_is_available(client):
     assert response.json()["result"] == "failed"
 
 
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/"),
+        ("GET", "/editor/datacontract-editor.css"),
+        ("GET", "/openapi.json"),
+        ("GET", "/api/health"),
+        ("GET", "/api/config"),
+        ("GET", "/api/files/datacontract.yaml"),
+        ("PUT", "/api/files/datacontract.yaml"),
+        ("POST", "/test"),
+    ],
+)
+def test_every_editor_route_requires_the_capability(contract_file, method, path):
+    client = TestClient(create_app(contract_file, capability_token=EDITOR_TOKEN))
+    response = client.request(method, path, content="invalid: [yaml")
+
+    assert response.status_code == 401
+
+
+def test_wrong_editor_capability_is_forbidden(contract_file):
+    client = TestClient(create_app(contract_file, capability_token=EDITOR_TOKEN))
+
+    response = client.get("/api/health", headers={EDITOR_CAPABILITY_HEADER: "wrong"})
+
+    assert response.status_code == 403
+
+
+def test_launch_query_does_not_authorize_state_changes(contract_file):
+    client = TestClient(create_app(contract_file, capability_token=EDITOR_TOKEN))
+
+    response = client.post(
+        "/test",
+        params={EDITOR_CAPABILITY_QUERY: EDITOR_TOKEN},
+        content="invalid: [yaml",
+        headers={"Content-Type": "text/plain"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_launch_capability_becomes_a_strict_cookie(contract_file):
+    client = TestClient(create_app(contract_file, capability_token=EDITOR_TOKEN))
+
+    response = client.get("/", params={EDITOR_CAPABILITY_QUERY: EDITOR_TOKEN})
+
+    assert response.status_code == 200
+    assert "httponly" in response.headers["set-cookie"].lower()
+    assert "samesite=strict" in response.headers["set-cookie"].lower()
+    assert client.get("/editor/datacontract-editor.css").status_code == 200
+    assert client.get("/api/health").status_code == 200
+
+
+def test_host_header_is_pinned_to_the_editor_url(contract_file):
+    client = _editor_client(contract_file)
+
+    response = client.get("/", headers={"Host": "attacker.example"})
+
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "hostile_header",
+    [
+        {"Origin": "https://attacker.example"},
+        {"Sec-Fetch-Site": "cross-site"},
+    ],
+)
+def test_cross_site_file_write_is_forbidden(contract_file, hostile_header):
+    client = _editor_client(contract_file)
+    updated = YAML_CONTENT.replace("version: 1.0.0", "version: 1.1.0")
+
+    response = client.put("/api/files/datacontract.yaml", content=updated, headers=hostile_header)
+
+    assert response.status_code == 403
+    assert contract_file.read_text(encoding="utf-8") == YAML_CONTENT
+
+
+def test_cross_origin_simple_test_post_is_unauthorized(contract_file):
+    client = TestClient(create_app(contract_file, capability_token=EDITOR_TOKEN))
+
+    response = client.post(
+        "/test",
+        content="invalid: [yaml",
+        headers={"Content-Type": "text/plain", "Origin": "https://attacker.example"},
+    )
+
+    assert response.status_code == 401
+
+
 def test_editor_assets_are_proxied_and_cached(contract_file):
     upstream_response = MagicMock()
     upstream_response.status_code = 200
     upstream_response.content = b"console.log('editor');"
     upstream_response.headers = {"content-type": "application/javascript; charset=utf-8"}
 
-    client = TestClient(create_app(contract_file, editor_assets_url="https://example.com/editor/dist/"))
+    client = _editor_client(contract_file, editor_assets_url="https://example.com/editor/dist/")
     with patch("requests.get", return_value=upstream_response) as mock_get:
         response = client.get("/editor/datacontract-editor.es.js")
         assert response.status_code == 200
@@ -286,7 +397,7 @@ def test_bundled_editor_assets_are_shipped_with_the_package():
 
 
 def test_editor_assets_are_served_from_bundled_files_without_network(contract_file):
-    client = TestClient(create_app(contract_file))
+    client = _editor_client(contract_file)
     with patch("requests.get") as mock_get:
         response = client.get("/editor/datacontract-editor.es.js")
         assert response.status_code == 200
@@ -298,14 +409,33 @@ def test_editor_assets_are_served_from_bundled_files_without_network(contract_fi
 
 
 def test_missing_local_editor_asset_returns_404(contract_file, tmp_path):
-    client = TestClient(create_app(contract_file, editor_assets_dir=tmp_path))
+    client = _editor_client(contract_file, editor_assets_dir=tmp_path)
     response = client.get("/editor/does-not-exist.js")
     assert response.status_code == 404
 
 
 def test_editor_assets_path_traversal_is_rejected(contract_file):
-    client = TestClient(create_app(contract_file))
+    client = _editor_client(contract_file)
     with patch("requests.get") as mock_get:
         response = client.get("/editor/..%2f..%2fsecrets.txt")
         assert response.status_code == 404
         mock_get.assert_not_called()
+
+
+def test_the_editor_tests_a_local_file_of_its_user(client, tmp_path):
+    (tmp_path / "data.csv").write_text("a\nx\n", encoding="utf-8")
+    contract = f"""apiVersion: v3.1.0
+kind: DataContract
+id: a
+version: 1.0.0
+status: active
+servers:
+- {{server: s, type: local, path: {tmp_path}/data.csv, format: csv}}
+schema:
+- {{name: t, properties: [{{name: a, logicalType: string}}]}}
+"""
+
+    response = client.post("/test", content=contract, headers={"Content-Type": "application/yaml"})
+
+    assert response.status_code == 200
+    assert response.json()["result"] == "passed"

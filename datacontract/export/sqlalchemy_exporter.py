@@ -5,6 +5,7 @@ from typing import List, Optional
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty, Server
 
 from datacontract.export.exporter import Exporter, _determine_sql_server_type
+from datacontract.export.python_identifier import python_identifier, unique_identifier
 
 
 class SQLAlchemyExporter(Exporter):
@@ -45,6 +46,9 @@ def to_sqlalchemy_model_str(odcs: OpenDataContractStandard, sql_server_type: str
     if odcs.schema_:
         for schema_obj in odcs.schema_:
             classdefs.append(generate_model_class(schema_obj.name, schema_obj, server_obj, sql_server_type))
+    taken: set[str] = set()
+    for classdef in classdefs:
+        classdef.name = unique_identifier(classdef.name, taken)
 
     description_str = None
     if odcs.description:
@@ -105,8 +109,8 @@ def Call(name, *args, **kwargs) -> ast.Call:
     )
 
 
-def Column(predicate, **kwargs) -> ast.Call:
-    return Call("Column", predicate, **kwargs)
+def Column(*args, **kwargs) -> ast.Call:
+    return Call("Column", *args, **kwargs)
 
 
 def sqlalchemy_primitive(prop: SchemaProperty):
@@ -160,7 +164,9 @@ def constant_field_value(field_name: str, prop: SchemaProperty) -> tuple[ast.Cal
     if new_type is None:
         raise RuntimeError(f"Unsupported field type {prop_type}.")
 
+    column_name = [ast.Constant(prop.name)] if field_name != prop.name else []
     return Column(
+        *column_name,
         new_type,
         nullable=not prop.required,
         comment=prop.description,
@@ -180,15 +186,18 @@ def is_simple_field(prop: SchemaProperty) -> bool:
 def field_definitions(properties: List[SchemaProperty]) -> tuple[list[ast.Expr], list[ast.ClassDef]]:
     annotations: list[ast.Expr] = []
     classes: list[typing.Any] = []
+    taken: set[str] = set()
     for prop in properties:
-        (ann, new_class) = column_assignment(prop.name, prop)
-        annotations.append(ast.Assign(targets=[ast.Name(id=prop.name, ctx=ast.Store())], value=ann, lineno=0))
+        field_name = unique_identifier(python_identifier(prop.name), taken)
+        (ann, new_class) = column_assignment(field_name, prop)
+        annotations.append(ast.Assign(targets=[ast.Name(id=field_name, ctx=ast.Store())], value=ann, lineno=0))
     return (annotations, classes)
 
 
 def generate_model_class(
     name: str, schema_obj: SchemaObject, server: Optional[Server] = None, sql_server_type: str = ""
 ) -> ast.ClassDef:
+    class_name = python_identifier(name.capitalize())
     (field_assignments, nested_classes) = field_definitions(schema_obj.properties or [])
     documentation = [ast.Expr(ast.Constant(schema_obj.description))] if schema_obj.description else []
 
@@ -198,7 +207,7 @@ def generate_model_class(
         table_name = ast.Constant(name.lower())
 
     result = ast.ClassDef(
-        name=name.capitalize(),
+        name=class_name,
         bases=[ast.Name(id=DECLARATIVE_BASE, ctx=ast.Load())],
         body=[
             *documentation,

@@ -7,6 +7,8 @@ from open_data_contract_standard.model import Description, OpenDataContractStand
 
 import datacontract.export.pydantic_exporter as conv
 
+INJECTED_IDENTIFIER = 'x:\n    pass\n__import__("os").system("id")\nclass y'
+
 
 # These tests would be easier if AST nodes were comparable.
 # Current string comparisons are very brittle.
@@ -359,3 +361,83 @@ def test_generated_model_enforces_the_constraints():
         orders(total=1, label="a,,b")
     with pytest.raises(pydantic.ValidationError):
         orders(total=-1)
+
+
+def test_names_that_are_not_python_identifiers_become_aliases():
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        schema=[
+            SchemaObject(
+                name="order-items",
+                properties=[
+                    SchemaProperty(name="order-id", logicalType="string", required=True),
+                    SchemaProperty(name="from", logicalType="string", logicalTypeOptions={"maxLength": 3}),
+                    SchemaProperty(name="2fa_enabled", logicalType="boolean"),
+                    SchemaProperty(
+                        name="none",
+                        logicalType="object",
+                        properties=[SchemaProperty(name="zip code", logicalType="string")],
+                    ),
+                ],
+            )
+        ],
+    )
+    result = conv.to_pydantic_model_str(contract)
+    assert result.endswith(
+        dedent(
+            """
+    class Order_items(pydantic.BaseModel):
+
+        class None_(pydantic.BaseModel):
+            zip_code: typing.Optional[str] = pydantic.Field(default=None, alias='zip code')
+        order_id: str = pydantic.Field(alias='order-id')
+        from_: typing.Optional[str] = pydantic.Field(default=None, alias='from', max_length=3)
+        field_2fa_enabled: typing.Optional[bool] = pydantic.Field(default=None, alias='2fa_enabled')
+        none: typing.Optional[None_] = None
+    """
+        ).strip()
+    )
+
+    namespace = {}
+    exec(result, namespace)
+    item = namespace["Order_items"].model_validate(
+        {"order-id": "1", "from": "web", "2fa_enabled": True, "none": {"zip code": "12345"}}
+    )
+    assert (item.order_id, item.from_, item.field_2fa_enabled, item.none.zip_code) == ("1", "web", True, "12345")
+
+
+@pytest.mark.parametrize(("schema_name", "field_name"), [(INJECTED_IDENTIFIER, "f"), ("orders", INJECTED_IDENTIFIER)])
+def test_names_cannot_add_code(schema_name, field_name):
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        schema=[SchemaObject(name=schema_name, properties=[SchemaProperty(name=field_name, logicalType="string")])],
+    )
+    module = ast.parse(conv.to_pydantic_model_str(contract))
+    assert [type(node) for node in module.body] == [ast.Import, ast.ClassDef]
+    assert [type(node) for node in module.body[1].body] == [ast.AnnAssign]
+
+
+def test_names_that_become_the_same_identifier_stay_apart():
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        schema=[
+            SchemaObject(
+                name=name,
+                properties=[
+                    SchemaProperty(name="order-id", logicalType="string", required=True),
+                    SchemaProperty(name="order_id", logicalType="integer", required=True),
+                ],
+            )
+            for name in ("order-items", "order_items")
+        ],
+    )
+
+    namespace = {}
+    exec(conv.to_pydantic_model_str(contract), namespace)
+
+    for model in ("Order_items", "Order_items_2"):
+        item = namespace[model].model_validate({"order-id": "a", "order_id": 1})
+        assert (item.order_id, item.order_id_2) == ("a", 1)
