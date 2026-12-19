@@ -28,13 +28,7 @@ def import_parquet(source: str) -> OpenDataContractStandard:
     arrow_schema = parquet.read_schema(source)
     for field_name in arrow_schema.names:
         parquet_field = arrow_schema.field(field_name)
-
-        prop = map_pyarrow_field_to_property(parquet_field, field_name)
-
-        if not parquet_field.nullable:
-            prop.required = True
-
-        properties.append(prop)
+        properties.append(map_pyarrow_field_to_property(parquet_field, field_name))
 
     odcs = create_odcs()
     schema_obj = create_schema_object(
@@ -49,6 +43,13 @@ def import_parquet(source: str) -> OpenDataContractStandard:
 
 def map_pyarrow_field_to_property(pyarrow_field: pyarrow.Field, field_name: str):
     """Map a PyArrow field to an ODCS SchemaProperty."""
+    prop = _build_property(pyarrow_field, field_name)
+    if not pyarrow_field.nullable:
+        prop.required = True
+    return prop
+
+
+def _build_property(pyarrow_field: pyarrow.Field, field_name: str):
     if pyarrow.types.is_boolean(pyarrow_field.type):
         return create_property(name=field_name, logical_type="boolean", physical_type="BOOLEAN")
     if pyarrow.types.is_int32(pyarrow_field.type):
@@ -90,15 +91,33 @@ def map_pyarrow_field_to_property(pyarrow_field: pyarrow.Field, field_name: str)
     if pyarrow.types.is_dictionary(pyarrow_field.type):
         return create_property(name=field_name, logical_type="object", physical_type="MAP")
     if pyarrow.types.is_struct(pyarrow_field.type):
-        return create_property(name=field_name, logical_type="object", physical_type="STRUCT")
+        nested_properties = [
+            map_pyarrow_field_to_property(child_field, child_field.name) for child_field in pyarrow_field.type
+        ]
+        return create_property(
+            name=field_name,
+            logical_type="object",
+            physical_type="STRUCT",
+            properties=nested_properties or None,
+        )
     if pyarrow.types.is_list(pyarrow_field.type):
-        return create_property(name=field_name, logical_type="array", physical_type="LIST")
+        return create_property(
+            name=field_name,
+            logical_type="array",
+            physical_type="LIST",
+            items=map_pyarrow_field_to_property(pyarrow_field.type.value_field, "items"),
+        )
     if pyarrow.types.is_large_string(pyarrow_field.type):
         return create_property(name=field_name, logical_type="string", physical_type="LARGE_STRING")
     if pyarrow.types.is_large_binary(pyarrow_field.type):
         return create_property(name=field_name, logical_type="bytes", physical_type="LARGE_BINARY")
     if pyarrow.types.is_large_list(pyarrow_field.type):
-        return create_property(name=field_name, logical_type="array", physical_type="LARGE_LIST")
+        return create_property(
+            name=field_name,
+            logical_type="array",
+            physical_type="LARGE_LIST",
+            items=map_pyarrow_field_to_property(pyarrow_field.type.value_field, "items"),
+        )
     if pyarrow.types.is_float16(pyarrow_field.type):
         return create_property(name=field_name, logical_type="number", physical_type="HALF_FLOAT")
     if pyarrow.types.is_time(pyarrow_field.type):
@@ -120,7 +139,12 @@ def map_pyarrow_field_to_property(pyarrow_field: pyarrow.Field, field_name: str)
                 dimensions=pyarrow_field.type.list_size,
                 element_type="float64" if pyarrow.types.is_float64(pyarrow_field.type.value_type) else "float32",
             )
-        return create_property(name=field_name, logical_type="array", physical_type="FIXED_SIZE_LIST")
+        return create_property(
+            name=field_name,
+            logical_type="array",
+            physical_type="FIXED_SIZE_LIST",
+            items=map_pyarrow_field_to_property(pyarrow_field.type.value_field, "items"),
+        )
 
     raise DataContractException(
         type="schema",
