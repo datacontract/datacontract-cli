@@ -307,8 +307,8 @@ class FreshnessChangedRule(BreakingChangeRule):
         slas = [tree.get("slaProperties") for tree in (before, after)]
         key = _name_at(slas, entry.path.removeprefix("slaProperties."))
         old_sla, new_sla = ((sla.get(key) if isinstance(sla, dict) else None) or {} for sla in slas)
-        # A repeated property is keyed by its id or element, and then keeps its property field.
-        if (old_sla.get("property") or new_sla.get("property") or key) != "freshness":
+        # A repeated property is keyed by its element or id, and then keeps its property field.
+        if "freshness" not in {sla.get("property", key) for sla in (old_sla, new_sla) if sla}:
             return None
         # datacontract test checks freshness only with a value and an element naming one field, nested or not.
         was_checked, is_checked = (

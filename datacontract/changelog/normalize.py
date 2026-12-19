@@ -43,7 +43,7 @@ Example (schema list, inserting "customers" before "orders"):
 Current hardcoded natural keys:
 schema[]                                SchemaObject   -> .name     (required: [name])
 schema[].properties[]                   SchemaProperty -> .name     (required: [name], recursive)
-slaProperties[]                          SLAProperty    -> .property; a repeated property by .id, else property.element
+slaProperties[]                          SLAProperty    -> .property; a repeated property by property.element, else .id
 slaProperties[].customProperties[]       CustomProperty -> .property
 slaProperties[].authoritativeDefinitions[] AuthoritativeDefinition -> .url
 schema[].properties[].enum[]             EnumValue      -> .value (or .id)
@@ -110,15 +110,15 @@ def _normalize_keyed(items: list[dict], *keys: str) -> dict:
 
 
 def _normalize_sla_properties(items: list[dict], repeated: set[str]) -> dict:
-    """Key SLA properties by .property; one listed more than once by .id, else by property and element.
+    """Key SLA properties by .property; one listed more than once by property and element, else by .id.
 
-    A repeated property keeps its property field, as its key does not name it.
+    The element comes first, so adding an id to an entry keeps its key. A repeated property keeps its property field.
     """
     result = {}
     for i, item in enumerate(items):
         prop = item.get("property")
         if prop in repeated:
-            key = item.get("id") or (f"{prop}.{item['element']}" if item.get("element") else None)
+            key = f"{prop}.{item['element']}" if item.get("element") else item.get("id")
             entry = dict(item)
         else:
             key, entry = prop, {k: v for k, v in item.items() if k != "property"}
