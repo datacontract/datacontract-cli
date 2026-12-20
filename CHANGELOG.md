@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Add a local invoice-to-cash contract example for checking payment IDs, invoice links, currencies, and snapshot freshness.
+- Add a local invoice-to-cash contract example under `examples/` that checks payment IDs, invoice links, currencies and the lag between extract and snapshot dates (#1954)
 
 ### Security
 - `datacontract export sql` refuses a `physicalType` with a line break or anything else that is not part of a type (#1952)

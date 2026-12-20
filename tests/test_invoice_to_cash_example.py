@@ -15,7 +15,7 @@ def test_invoice_to_cash_example_passes(monkeypatch):
     run = DataContract(data_contract_file=CONTRACT).test()
     assert run.has_passed(), run.checks
     assert {check.qualityId for check in run.checks if check.qualityId} == {
-        "invoice-export-freshness",
+        "invoice-extract-lag",
         "payment-invoice-link",
     }
 
@@ -26,9 +26,9 @@ def test_invoice_to_cash_example_passes(monkeypatch):
         ("payments.csv", "PAY-1002", "PAY-1001", None, "payment_id"),
         ("payments.csv", "PAY-1003,INV-1002", "PAY-1003,INV-9999", "payment-invoice-link", None),
         ("payments.csv", "INV-1002,EUR,9900", "INV-1002,USD,9900", "payment-invoice-link", None),
-        ("invoices.csv", "2026-01-01,2026-01-02", "2025-12-31,2026-01-02", "invoice-export-freshness", None),
+        ("invoices.csv", "2026-01-01,2026-01-02", "2025-12-31,2026-01-02", "invoice-extract-lag", None),
     ],
-    ids=["duplicate-payment", "orphan-payment", "wrong-currency", "stale-extract"],
+    ids=["duplicate-payment", "orphan-payment", "wrong-currency", "extract-lag"],
 )
 def test_invoice_to_cash_example_rejects_bad_exports(
     tmp_path, monkeypatch, filename, previous, replacement, expected_id, expected_field

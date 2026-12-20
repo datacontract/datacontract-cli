@@ -36,9 +36,9 @@ schema:
         logicalType: date
         required: true
     quality:
-      - id: invoice-export-freshness
+      - id: invoice-extract-lag
         type: sql
-        description: The source extract is current as of the snapshot date.
+        description: Each row's source extract date is its snapshot date or the day before. This compares two columns of the same row; it does not check how old the export is.
         query: |
           SELECT COUNT(*)
           FROM invoices
