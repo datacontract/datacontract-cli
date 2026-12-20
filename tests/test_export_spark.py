@@ -1,3 +1,4 @@
+import ast
 import subprocess
 import sys
 import textwrap
@@ -5,6 +6,7 @@ from types import ModuleType
 
 import pytest
 from datacontract_specification.model import DataContractSpecification
+from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty
 from typer.testing import CliRunner
 
 from datacontract.cli import app
@@ -60,6 +62,39 @@ def test_to_spark_schema():
 
     # the trailing newline in expected_str is the one the CLI prints
     assert to_spark(data_contract) == expected_str.rstrip("\n")
+
+
+def _contract(*schemas: SchemaObject) -> OpenDataContractStandard:
+    return OpenDataContractStandard(
+        apiVersion="v3.1.0", kind="DataContract", id="test", version="1.0.0", status="active", schema=list(schemas)
+    )
+
+
+def test_schema_names_become_safe_unique_variables():
+    names = ["line-items", "1st", "class", "line_items", 'x = None\n__import__("os").system("id")\ny']
+
+    code = to_spark(_contract(*[SchemaObject(name=name) for name in names]))
+
+    module = ast.parse(code)
+    assignments = module.body
+    assert len(assignments) == len(names)
+    assert all(isinstance(assignment, ast.Assign) for assignment in assignments)
+    assert [assignment.targets[0].id for assignment in assignments[:4]] == [
+        "line_items",
+        "_1st",
+        "class_",
+        "line_items_2",
+    ]
+    assert not any(isinstance(node, ast.Name) and node.id == "__import__" for node in ast.walk(module))
+
+
+def test_field_names_are_quoted_as_python_strings():
+    names = ['say "hi"', "back\\slash", "line\nbreak", 'x", __import__("os").system("id"), "', "Größe"]
+
+    code = to_spark(_contract(SchemaObject(name="safe", properties=[SchemaProperty(name=name) for name in names])))
+
+    struct_type = ast.parse(code).body[0].value
+    assert [field.args[0].value for field in struct_type.args[0].elts] == names
 
 
 def _stub_pyspark(monkeypatch, version: str, *type_names: str):

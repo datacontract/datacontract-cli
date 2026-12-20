@@ -1,5 +1,6 @@
 import datetime
 import logging
+import re
 from importlib.metadata import version
 
 import jinja_partials
@@ -18,6 +19,11 @@ class HtmlExporter(Exporter):
         return to_html(data_contract, export_args.get("home_href", "/"))
 
 
+def _link(url) -> str:
+    """The URL for a link, or `#` for one that would run code. Browsers ignore control characters and spaces in it."""
+    return "#" if re.match(r"(javascript|data|vbscript):", re.sub(r"[\x00-\x20]", "", str(url)), re.I) else url
+
+
 def to_html(data_contract: OpenDataContractStandard, home_href: str) -> str:
     # Load templates from templates folder
     package_loader = PackageLoader("datacontract", "templates")
@@ -28,6 +34,7 @@ def to_html(data_contract: OpenDataContractStandard, home_href: str) -> str:
             default_for_string=True,
         ),
     )
+    env.filters["link"] = _link
     # Set up for partials. markup=True wraps each rendered partial in Markup so
     # autoescape does not re-escape the partial's own HTML; the field values
     # inside the partial are still escaped when the partial itself renders.

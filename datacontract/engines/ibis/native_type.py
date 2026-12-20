@@ -30,6 +30,7 @@ from typing import Optional
 from open_data_contract_standard.model import Server
 from sqlglot import exp
 
+from datacontract.engines.checks.sql_guard import dialect_for_server_type, sqlglot_dialect_by_name
 from datacontract.model.server import get_server_type
 
 logger = logging.getLogger(__name__)
@@ -178,8 +179,15 @@ def sqlglot_dialect(con):
 # ---------------------------------------------------------------------------
 # low-level catalog query helpers
 # ---------------------------------------------------------------------------
-def _quote(value: str) -> str:
-    return value.replace("'", "''")
+def catalog_literal(server: Server, value: str) -> str:
+    """A name as a string literal, escaped as the server reads it: several also take a backslash as an escape."""
+    dialect = sqlglot_dialect_by_name(dialect_for_server_type(get_server_type(server)))
+    return exp.Literal.string(value).sql(dialect=dialect)
+
+
+def bigquery_path(*parts: str) -> str:
+    """The joined names as one backquoted BigQuery identifier."""
+    return exp.to_identifier(".".join(parts), quoted=True).sql(dialect="bigquery")
 
 
 def _rows(con, query: str):
@@ -270,7 +278,7 @@ def _schema_filter(server: Server, column: str = "table_schema") -> str:
     """
     if not server.schema_:
         return ""
-    return f" AND upper({column}) = upper('{_quote(server.schema_)}')"
+    return f" AND upper({column}) = upper({catalog_literal(server, server.schema_)})"
 
 
 def _read_information_schema(con, server: Server, model: str) -> Optional[dict[str, str]]:
@@ -283,7 +291,7 @@ def _read_information_schema(con, server: Server, model: str) -> Optional[dict[s
     query = (
         "SELECT column_name, data_type, character_maximum_length, "
         "numeric_precision, numeric_scale, datetime_precision "
-        f"FROM INFORMATION_SCHEMA.COLUMNS WHERE upper(table_name) = upper('{_quote(model)}')"
+        f"FROM INFORMATION_SCHEMA.COLUMNS WHERE upper(table_name) = upper({catalog_literal(server, model)})"
         f"{_schema_filter(server)}"
     )
     return _map_reconstructed(con, query)
@@ -297,7 +305,7 @@ def _read_oracle(con, server: Server, model: str) -> Optional[dict[str, str]]:
     """
     query = (
         "SELECT column_name, data_type, data_length, data_precision, data_scale, char_length "
-        f"FROM all_tab_columns WHERE upper(table_name) = upper('{_quote(model)}')"
+        f"FROM all_tab_columns WHERE upper(table_name) = upper({catalog_literal(server, model)})"
         f"{_schema_filter(server, 'owner')}"
     )
     return _map_reconstructed(con, query, oracle_length=True)
@@ -313,7 +321,7 @@ def _read_databricks(con, server: Server, model: str) -> Optional[dict[str, str]
     """
     query = (
         "SELECT column_name, full_data_type FROM information_schema.columns "
-        f"WHERE upper(table_name) = upper('{_quote(model)}'){_schema_filter(server)}"
+        f"WHERE upper(table_name) = upper({catalog_literal(server, model)}){_schema_filter(server)}"
     )
     return _map_full_type(con, query) or _read_information_schema(con, server, model)
 
@@ -326,7 +334,7 @@ def _read_full_type_information_schema(con, server: Server, model: str) -> Optio
     """
     query = (
         "SELECT column_name, data_type FROM information_schema.columns "
-        f"WHERE lower(table_name) = lower('{_quote(model)}'){_schema_filter(server)}"
+        f"WHERE lower(table_name) = lower({catalog_literal(server, model)}){_schema_filter(server)}"
     )
     return _map_full_type(con, query)
 
@@ -338,8 +346,8 @@ def _read_bigquery(con, server: Server, model: str) -> Optional[dict[str, str]]:
         return None
     query = (
         "SELECT column_name, data_type "
-        f"FROM `{server.project}.{server.dataset}`.INFORMATION_SCHEMA.COLUMNS "
-        f"WHERE table_name = '{_quote(model)}'"
+        f"FROM {bigquery_path(server.project, server.dataset)}.INFORMATION_SCHEMA.COLUMNS "
+        f"WHERE table_name = {catalog_literal(server, model)}"
     )
     return _map_full_type(con, query)
 
@@ -350,8 +358,8 @@ def _read_bigquery_function(con, server: Server, model: str, call: str) -> Optio
         return None
     query = (
         "SELECT data_type "
-        f"FROM `{server.project}.{server.dataset}`.INFORMATION_SCHEMA.ROUTINES "
-        f"WHERE routine_name = '{_quote(model)}' AND routine_type = 'TABLE FUNCTION'"
+        f"FROM {bigquery_path(server.project, server.dataset)}.INFORMATION_SCHEMA.ROUTINES "
+        f"WHERE routine_name = {catalog_literal(server, model)} AND routine_type = 'TABLE FUNCTION'"
     )
     rows = _rows(con, query)
     match = (
@@ -388,7 +396,7 @@ def _read_exasol(con, server: Server, model: str) -> Optional[dict[str, str]]:
     schema_filter = _schema_filter(server, column="column_schema")
     query = (
         "SELECT column_name, column_type FROM SYS.EXA_ALL_COLUMNS "
-        f"WHERE upper(column_table) = upper('{_quote(model)}'){schema_filter}"
+        f"WHERE upper(column_table) = upper({catalog_literal(server, model)}){schema_filter}"
     )
     native_types = _map_full_type(con, query)
     if not native_types:
@@ -403,8 +411,8 @@ def strip_exasol_charset(native_type: str) -> str:
 def _read_clickhouse(con, server: Server, model: str) -> Optional[dict[str, str]]:
     """``system.columns.type`` is the complete declared type (``Nullable(String)``,
     ``Decimal(10, 2)``); ClickHouse table names are case-sensitive."""
-    database = f"'{_quote(server.database)}'" if server.database else "currentDatabase()"
-    query = f"SELECT name, type FROM system.columns WHERE database = {database} AND table = '{_quote(model)}'"
+    database = catalog_literal(server, server.database) if server.database else "currentDatabase()"
+    query = f"SELECT name, type FROM system.columns WHERE database = {database} AND table = {catalog_literal(server, model)}"
     return _map_full_type(con, query)
 
 

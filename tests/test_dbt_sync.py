@@ -1309,7 +1309,7 @@ def test_schema_level_duplicate_values():
         "SELECT COUNT(*) AS metric_value FROM (SELECT tenant_id, order_id FROM {{ ref('orders') }} "
         "WHERE tenant_id IS NOT NULL AND order_id IS NOT NULL GROUP BY tenant_id, order_id HAVING COUNT(*) > 1)"
     ) in singulars[0].sql
-    assert '"check": "orders__model_duplicate_values"' in singulars[0].sql
+    assert '"check": "orders__tenant_id__order_id__model_duplicate_values"' in singulars[0].sql
 
     _, singulars, _ = _generate_for_properties(
         [SchemaProperty(name="tenant_id", primaryKey=True), SchemaProperty(name="order_id", primaryKey=True)],
@@ -2388,10 +2388,10 @@ def test_integration_library_metrics(tmp_path: Path, rows: str, expected: str):
     assert sorted(c.key for c in result.run.checks) == [
         "orders__customer_id__field_duplicate_values",
         "orders__customer_id__field_null_values",
-        "orders__model_duplicate_values",
         "orders__note__field_missing_values",
         "orders__order_id__field_duplicate_values",
         "orders__order_id__field_null_values",
+        "orders__order_id__status__model_duplicate_values",
         "orders__status__field_invalid_values",
         "orders__status__field_invalid_values",
     ]
@@ -3987,3 +3987,85 @@ def test_cli_sync_empty_glob_is_silent(tmp_path: Path):
     assert result.exit_code == 0, result.output
     assert "matched no files" not in result.output
     assert "Skipping" not in result.output
+
+
+def test_text_of_a_contract_is_data_for_the_dbt_template_step(tmp_path: Path):
+    """dbt reads every generated file as a Jinja template, also inside SQL strings, comments and YAML values."""
+    code = '{{ env_var("DB_PASSWORD") }} {% do run_query("DROP TABLE orders") %} {# hidden #}'
+    short = '{{ env_var("X") }}'  # the id, the version and the names become file names
+    project = _copy_dbt_project(tmp_path)
+    contract = {
+        "apiVersion": "v3.1.0",
+        "kind": "DataContract",
+        "id": f"id {short}",
+        "version": f"1 {short}",
+        "status": "active",
+        "schema": [
+            {
+                "name": "orders",
+                "description": f"schema {code}",
+                "tags": [f"tag {code}"],
+                "quality": [
+                    {"type": "sql", "query": f"SELECT count(*) FROM {{{{model}} WHERE a = '{code}'", "mustBe": 0},
+                    {"type": "sql", "query": "SELECT count(*) FROM {model}", "mustBe": 0, "description": code},
+                ],
+                "properties": [
+                    {
+                        "name": "status",
+                        "logicalType": "string",
+                        "physicalType": f"type {code}",
+                        "description": f"field {code}",
+                        "logicalTypeOptions": {"pattern": f"^{code}$"},
+                        "quality": [
+                            {
+                                "type": "library",
+                                "metric": "invalidValues",
+                                "arguments": {"validValues": [code]},
+                                "mustBe": 0,
+                            },
+                            {"type": "sql", "query": "SELECT count(*) FROM {model} WHERE {{field} = 1", "mustBe": 0},
+                        ],
+                    },
+                    {"name": f"n {short}", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}},
+                    {
+                        "name": f"q' }}}} {short} {{{{ '",
+                        "logicalType": "integer",
+                        "logicalTypeOptions": {"minimum": 1},
+                    },
+                ],
+            }
+        ],
+    }
+    (project / "models" / "orders.sql").write_text("select 1 as status")
+    (project / "orders.odcs.yaml").write_text(yaml.safe_dump(contract))
+
+    result = sync(contract=str(project / "orders.odcs.yaml"), project_dir=project, skip_tests=True)
+
+    calls = mock.Mock()
+    names = {
+        "env_var": calls.env_var,
+        "run_query": calls.run_query,
+        "ref": lambda *args, **kwargs: "orders",
+        "config": lambda **kwargs: "",
+        "adapter": mock.Mock(quote=lambda name: f'"{name}"'),
+        "target": mock.Mock(type="duckdb"),
+    }
+    environment = jinja2.Environment(extensions=["jinja2.ext.do"])
+    assert result.written_sql and result.written_yaml
+    rendered = [environment.from_string(path.read_text()).render(names) for path in result.written_sql]
+
+    def render_values(value):
+        if isinstance(value, str):
+            rendered.append(environment.from_string(value).render(names))
+        for item in value.values() if isinstance(value, dict) else value if isinstance(value, list) else []:
+            render_values(item)
+
+    for path in result.written_yaml:
+        render_values(yaml.safe_load(path.read_text()))
+
+    assert calls.mock_calls == []
+    # the text arrives as the contract has it
+    assert f"schema {code}" in rendered
+    assert f"id {short}" in rendered
+    assert any("FROM {orders WHERE a = '" + code + "'" in text for text in rendered)
+    assert any("WHERE {status = 1" in text for text in rendered)

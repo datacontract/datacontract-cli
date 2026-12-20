@@ -25,15 +25,18 @@ def import_csv(source: str) -> OpenDataContractStandard:
     except ImportError:
         raise ImportError("duckdb is required for CSV import. Install with: pip install datacontract-cli[duckdb]")
 
+    from datacontract.engines.ibis.connections.duckdb_connection import _quote, _sql_literal
+
     # use the file name as table name
     table_name = os.path.splitext(os.path.basename(source))[0]
+    table, location = _quote(table_name), _sql_literal(source)
 
     # use duckdb to auto detect format, columns, etc.
     con = duckdb.connect(database=":memory:")
     con.sql(
-        f"""CREATE VIEW "{table_name}" AS SELECT * FROM read_csv_auto('{source}', hive_partitioning=1, auto_type_candidates = ['BOOLEAN', 'INTEGER', 'BIGINT', 'DOUBLE', 'VARCHAR']);"""
+        f"""CREATE VIEW {table} AS SELECT * FROM read_csv_auto('{location}', hive_partitioning=1, auto_type_candidates = ['BOOLEAN', 'INTEGER', 'BIGINT', 'DOUBLE', 'VARCHAR']);"""
     )
-    dialect = con.sql(f"SELECT * FROM sniff_csv('{source}', sample_size = 1000);").fetchnumpy()
+    dialect = con.sql(f"SELECT * FROM sniff_csv('{location}', sample_size = 1000);").fetchnumpy()
     tbl = con.table(table_name)
 
     odcs = create_odcs()
@@ -73,7 +76,7 @@ def import_csv(source: str) -> OpenDataContractStandard:
     for i in range(tbl.shape[1]):
         field_name = tbl.columns[i]
         if tallies[("count", field_name)] > 0 and tbl.dtypes[i] not in ["BOOLEAN", "BLOB"]:
-            sql = f"""SELECT DISTINCT "{field_name}" FROM "{table_name}" WHERE "{field_name}" IS NOT NULL USING SAMPLE 5 ROWS;"""
+            sql = f"""SELECT DISTINCT {_quote(field_name)} FROM {table} WHERE {_quote(field_name)} IS NOT NULL USING SAMPLE 5 ROWS;"""
             samples[field_name] = [x[0] for x in con.sql(sql).fetchall()]
 
     formats: Dict[str, str] = dict()
@@ -81,10 +84,10 @@ def import_csv(source: str) -> OpenDataContractStandard:
         field_name = tbl.columns[i]
         if tallies[("count", field_name)] > 0 and tbl.dtypes[i] == "VARCHAR":
             sql = f"""SELECT
-              count_if("{field_name}" IS NOT NULL) as count,
-              count_if(regexp_matches("{field_name}", '^[\\w-\\.]+@([\\w-]+\\.)+[\\w-]{{2,4}}$')) as email,
-              count_if(regexp_matches("{field_name}", '^[[a-z0-9]{{8}}-?[a-z0-9]{{4}}-?[a-z0-9]{{4}}-?[a-z0-9]{{4}}-?[a-z0-9]{{12}}]')) as uuid
-              FROM "{table_name}";
+              count_if({_quote(field_name)} IS NOT NULL) as count,
+              count_if(regexp_matches({_quote(field_name)}, '^[\\w-\\.]+@([\\w-]+\\.)+[\\w-]{{2,4}}$')) as email,
+              count_if(regexp_matches({_quote(field_name)}, '^[[a-z0-9]{{8}}-?[a-z0-9]{{4}}-?[a-z0-9]{{4}}-?[a-z0-9]{{4}}-?[a-z0-9]{{12}}]')) as uuid
+              FROM {table};
               """
             res = con.sql(sql).fetchone()
             if res[1] == res[0]:
@@ -110,7 +113,7 @@ def import_csv(source: str) -> OpenDataContractStandard:
 
         unique = None
         if dc_type not in ["boolean", "array"]:
-            distinct_values = con.sql(f'SELECT count(DISTINCT "{field_name}") FROM "{table_name}"').fetchone()[0]
+            distinct_values = con.sql(f"SELECT count(DISTINCT {_quote(field_name)}) FROM {table}").fetchone()[0]
             if distinct_values > 0 and distinct_values == tallies[("count", field_name)]:
                 unique = True
 

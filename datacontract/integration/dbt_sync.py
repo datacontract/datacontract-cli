@@ -46,6 +46,36 @@ META_NAMESPACE = "datacontract_cli"
 _NONE_ALLOWED = Threshold([Comparison(Op.EQ, 0)])
 
 
+# dbt reads every generated file as a Jinja template first, also inside SQL strings, comments and YAML values.
+# `{{`, `{%` and `{#` in a contract would run there, so their `{` is written as this Jinja string.
+_OPENING_BRACE = '{{ "{" }}'
+
+
+def _template_text(text: str) -> str:
+    """`text` as dbt's template step leaves it. A `{` at the end counts too: the next text may start a block."""
+    return re.sub(r"\{(?=[{%#]|$)", _OPENING_BRACE, text)
+
+
+def _plain_text(text: str) -> str:
+    """The text that `_template_text` was given, for a place inside a Jinja block of ours."""
+    return text.replace(_OPENING_BRACE, "{")
+
+
+def _for_dbt_templates(odcs: OpenDataContractStandard) -> OpenDataContractStandard:
+    """The contract with every text as dbt's template step leaves it."""
+
+    def safe(value: Any) -> Any:
+        if isinstance(value, str):
+            return _template_text(value)
+        if isinstance(value, list):
+            return [safe(item) for item in value]
+        if isinstance(value, dict):
+            return {key: safe(item) for key, item in value.items()}
+        return value
+
+    return OpenDataContractStandard.model_validate(safe(odcs.model_dump(by_alias=True)))
+
+
 def _generated_sql_header(contract_id: str, contract_version: str, model: str, label: Optional[str] = None) -> str:
     source = f"{contract_id}@{contract_version} (model: {model}"
     source += f", check: {label})" if label else ")"
@@ -557,7 +587,7 @@ def _quality_label(quality: DataQuality, fallback_idx: int) -> str:
     if quality.name:
         return quality.name
     if quality.description:
-        return quality.description[:40] + "..."
+        return _template_text(_plain_text(quality.description)[:40]) + "..."
     return f"q{fallback_idx}"
 
 
@@ -649,7 +679,9 @@ def _singular_tests_for_qualities(
             continue
         # Resolve the ODCS model/field placeholders to dbt constructs. `{schema}` (which the test
         # engine also resolves) has no clean dbt equivalent and is intentionally left untouched.
-        query = re.sub(r'["\']?\$?\{(model|table|object)}["\']?', model_ref, quality.query)
+        # A `{` right before a placeholder would join the Jinja block that replaces the placeholder.
+        query = re.sub(r'\{(?=[`"\']?\$?\{(model|table|object|field|column|property)})', _OPENING_BRACE, quality.query)
+        query = re.sub(r'["\']?\$?\{(model|table|object)}["\']?', lambda _: model_ref, query)
         if field is not None:
             # Backticks around the placeholder force quoting, as in `datacontract test`.
             forced = quoted_columns | {field.lower()}
@@ -699,15 +731,15 @@ def _format_dc_meta(
         block["field"] = field
     if description:
         block["description"] = description
-    return f"meta={json.dumps({META_NAMESPACE: block})}"
+    return f"meta={json.dumps({META_NAMESPACE: block})}".replace(json.dumps(_OPENING_BRACE)[1:-1], "{")
 
 
 def _model_ref(model: str, model_version: Optional[str]) -> str:
     """`{{ ref('model') }}`, or `{{ ref('model', version=N) }}` on a versioned model so the test
     hits this version's relation rather than the latest."""
     if model_version is None:
-        return f"{{{{ ref('{model}') }}}}"
-    return f"{{{{ ref('{model}', version={int(model_version)}) }}}}"
+        return f"{{{{ ref('{_jinja_escaped(model)}') }}}}"
+    return f"{{{{ ref('{_jinja_escaped(model)}', version={int(model_version)}) }}}}"
 
 
 def _is_must_quote_name(name: str) -> bool:
@@ -724,7 +756,7 @@ def _column_sql(name: str, quoted_columns: frozenset[str]) -> str:
 
 def _jinja_escaped(text: str) -> str:
     """`text` escaped for a single-quoted Jinja string literal."""
-    return text.replace("\\", "\\\\").replace("'", "\\'")
+    return _plain_text(text).replace("\\", "\\\\").replace("'", "\\'")
 
 
 def _build_singular_sql(
@@ -838,7 +870,8 @@ def _library_metric_singular_test(
         }[metric]
         description = quality.description or f"Check that field {field} has {bound}"
     else:
-        label, check_type = metric, "model_duplicate_values"
+        # The columns are part of the key, as in the native engine's check
+        label, check_type = metric, f"{'__'.join(columns)}__model_duplicate_values"
         description = quality.description or f"Check that model {model} has {bound} for columns {', '.join(columns)}"
     return SingularTest(
         filename=_slugify(f"{contract_id}__{contract_version}__{model}__{label}") + ".sql",
@@ -3099,6 +3132,7 @@ def generate_dbt_tests(
     contract_path = Path(contract).resolve()
     odcs = resolve_data_contract(str(contract_path), inline_references=inline_references)
     logger.info(f"Resolved contract {odcs.id}@{odcs.version} from {contract_path}")
+    odcs = _for_dbt_templates(odcs)
     dialect = _resolve_type_dialect(odcs, server)
 
     run = Run.create_run()

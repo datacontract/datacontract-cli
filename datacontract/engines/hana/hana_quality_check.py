@@ -332,7 +332,7 @@ def _quality_check(
             connection,
             quality,
             check_type="model_duplicate_values",
-            key=f"{table_name}__model_duplicate_values",
+            key=f"{table_name}__{'__'.join(properties)}__model_duplicate_values",
             name="Check duplicate values for model",
             model=table_name,
             field=None,
