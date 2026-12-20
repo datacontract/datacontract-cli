@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `datacontract breaking` grades changes to a freshness service level on a field inside a struct, such as `orders.audit.updated_at`, like one on a top-level column, instead of reporting them as info
+- `datacontract import sql` no longer marks a column declared `NULL` as required, and reads a T-SQL `PRIMARY KEY CLUSTERED` or `NONCLUSTERED` table constraint as the primary key (#1950)
 
 ## [1.3.0] - 2026-12-18
 
