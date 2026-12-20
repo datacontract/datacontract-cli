@@ -211,6 +211,15 @@ class ValidationConstraintRule(BreakingChangeRule):
                 direction = _accepted_direction(
                     lambda value: accepts(old_bounds, value), lambda value: accepts(new_bounds, value), probes
                 )
+        elif (
+            entry.type != ChangelogType.updated
+            and key == "minimum"
+            and _parse_number(str((new_options if entry.type == ChangelogType.added else old_options).get(key)))
+            == -math.inf
+        ):
+            # `minimum: -.inf` admits every value, NaN included, so adding or removing it changes nothing.
+            # (`maximum: .inf` is not its mirror: NaN sorts above infinity, so it fails that bound.)
+            direction = Direction.UNTESTED
         elif entry.type == ChangelogType.added:
             direction = Direction.TIGHTENS
         elif entry.type == ChangelogType.removed:
@@ -218,7 +227,11 @@ class ValidationConstraintRule(BreakingChangeRule):
         elif entry.path.endswith(".pattern"):
             direction = Direction.UNDETERMINED
         else:
-            old, new = _parse_number(entry.old_value), _parse_number(entry.new_value)
+            # The changelog writes an infinite bound as None; the contracts keep it.
+            old, new = (
+                _parse_number(str(options[key]) if options.get(key) is not None else value)
+                for options, value in ((old_options, entry.old_value), (new_options, entry.new_value))
+            )
             if old is None or new is None:
                 direction = Direction.UNDETERMINED
             elif old == new:
@@ -589,10 +602,15 @@ def _probes(bounds: list, integers: bool) -> list[float] | None:
     bounds = {bound for bound in bounds if bound is not None}
     if not all(isinstance(bound, (int, float)) and not isinstance(bound, bool) for bound in bounds):
         return None
-    bounds = sorted(bounds)
+    # An infinite bound excludes no finite value, only the infinity itself: probe that, and keep it away from the
+    # midpoints and integer ranges, where it would hide the finite values next to it.
+    infinite = {bound for bound in bounds if bound in (math.inf, -math.inf)}
+    bounds = sorted(bounds - infinite) or [0]
     if integers:
-        return sorted({n for bound in bounds for n in range(math.floor(bound) - 1, math.ceil(bound) + 2)})
-    return sorted(bounds + [(a + b) / 2 for a, b in zip(bounds, bounds[1:])] + [bounds[0] - 1, bounds[-1] + 1])
+        finite = {n for bound in bounds for n in range(math.floor(bound) - 1, math.ceil(bound) + 2)}
+    else:
+        finite = {*bounds, *((a + b) / 2 for a, b in zip(bounds, bounds[1:])), bounds[0] - 1, bounds[-1] + 1}
+    return sorted(finite | infinite)
 
 
 def _accepted_direction(old_accepts, new_accepts, probes: list[float]) -> Direction:
