@@ -30,14 +30,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Bidi controls, zero-width and tag characters, and words mixing Latin with Cyrillic or Greek letters.
+      # Bidi controls, zero-width, filler, variation selector, private-use and tag characters, line breaks other
+      # than \n (YAML honours U+0085, U+2028 and U+2029), and words mixing Latin with Cyrillic or Greek letters
+      # (except μ, for units like μs).
       # datacontract/editor_assets/ is minified third-party build output.
       - run: |
-          git grep -Ilz '' -- ':!datacontract/editor_assets/' | xargs -0 perl -CSD -ne '
+          git grep -Ilz '' -- ':!datacontract/editor_assets/' | xargs -0 perl -CO -MEncode -ne '
+            $_ = decode("UTF-8", $_);
             my %c;
-            $c{sprintf "U+%04X", ord $1}++ while /([\x{00AD}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{FEFF}\x{E0000}-\x{E007F}])/g;
-            for my $w (grep { /\p{Latin}/ && /[\p{Cyrillic}\p{Greek}]/ } /(\w+)/g) {
-              $c{sprintf "U+%04X", ord}++ for grep /[\p{Cyrillic}\p{Greek}]/, split //, $w;
+            $c{sprintf "U+%04X", ord $1}++ while /([\x{0085}\x{00AD}\x{115F}\x{1160}\x{200B}-\x{200F}\x{2028}-\x{202E}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{3164}\x{E000}-\x{F8FF}\x{FE00}-\x{FE0F}\x{FEFF}\x{FFA0}\x{E0000}-\x{E007F}\x{E0100}-\x{E01EF}])/g;
+            my $lookalike = qr/\p{Cyrillic}|[^\P{Greek}\x{03BC}]/;
+            for my $w (grep { /\p{Latin}/ && /$lookalike/ } /(\w+)/g) {
+              $c{sprintf "U+%04X", ord}++ for grep /$lookalike/, split //, $w;
             }
             if (%c) { print "$ARGV:$.: ", join(" ", sort keys %c), "\n"; $found = 1 }
             close ARGV if eof;
