@@ -766,7 +766,7 @@ def write_server_custom_properties(export: Export, sheet: Worksheet, index: int,
             rows.append(row)
             for col in range(2, 27):
                 sheet.cell(row=row, column=col)._style = copy(sheet.cell(row=row - 1, column=col)._style)
-        sheet.cell(row=row, column=2).value = key
+        set_cell_value_direct(sheet.cell(row=row, column=2), key)
         set_cell_value_direct(sheet.cell(row=row, column=column), value)
 
 
@@ -980,12 +980,13 @@ def write_inline_custom_properties(export: Export, sheet: Worksheet, header_row:
         elif None in names:
             offset = names.index(None)
             names[offset] = key
-            sheet.cell(row=header_row, column=start + offset).value = key
+            set_cell_value_direct(sheet.cell(row=header_row, column=start + offset), key)
         else:
             offset = len(names)
             names.append(key)
             column = start + offset
-            sheet.cell(row=header_row, column=column, value=key)._style = copy(
+            set_cell_value_direct(sheet.cell(row=header_row, column=column), key)
+            sheet.cell(row=header_row, column=column)._style = copy(
                 sheet.cell(row=header_row, column=column - 1)._style
             )
             for row in range(header_row + 1, header_row + 18):
@@ -1098,6 +1099,8 @@ def set_cell_value_direct(cell: Cell, value: Any):
         cell.value = int(value) if value == value.to_integral_value() else float(value)
     else:
         cell.value = str(value)
+        # openpyxl stores text starting with "=" as a formula and an error code such as "#N/A" as an error
+        cell.data_type = "s"
 
 
 def set_cell_value(sheet: Worksheet, row_index: int, cell_index: int, value: Any):

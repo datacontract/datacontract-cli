@@ -101,6 +101,7 @@ class CustomQualityChecks:
 
     def __init__(self, config: Config, untrusted_contract: bool = False):
         self.directory = config.get_custom_quality_checks()
+        self.untrusted_contract = untrusted_contract
         # An untrusted caller may set the host per request (API header); checks still come from the platform
         # as the environment sees it, or the request would choose where the server sends its GET.
         self.host = _get_host(None if untrusted_contract else config).rstrip("/")

@@ -72,9 +72,9 @@ def execute_data_contract_test(
     if not data_contract.schema_:
         run.log_warn("The data contract declares no schema.")
         return
-    if server_name is None and data_contract.servers is not None and len(data_contract.servers) > 0:
-        server_name = data_contract.servers[0].server
     server = resolve_server(data_contract, server_name, config, run, variables)
+    if server is not None:
+        server_name = server.server
     try:
         # Leave unselected schemas untouched: their variables need not be set.
         runtime_schemas = [
@@ -204,13 +204,22 @@ def execute_data_contract_test(
             quality_ids=quality_ids,
             tags=tags,
             config=config,
+            untrusted_contract=untrusted_contract,
         )
         return
 
     # TODO check server is supported type for nicer error messages
     # TODO check server credentials are complete for nicer error messages
     if _runs_jsonschema_checks(server, check_categories, dimensions, quality_ids):
-        check_jsonschema(run, data_contract, server, schema_name=schema_name, config=config, tags=tags)
+        check_jsonschema(
+            run,
+            data_contract,
+            server,
+            schema_name=schema_name,
+            config=config,
+            tags=tags,
+            untrusted_contract=untrusted_contract,
+        )
     # Azure Blob / ADLS Gen2 file-metadata checks (servers with format: metadata)
     if server.type == "azure" and server.format == "metadata":
         check_azure_blob_file(
@@ -294,7 +303,7 @@ def resolve_row_filters(
     if untrusted_contract:
         dialect = dialect_for_server_type(get_server_type(server))
         for name, predicate in filters.items():
-            refusal = refusal_reason(f"SELECT * FROM filtered_rows WHERE {predicate}", dialect)
+            refusal = refusal_reason(f"SELECT * FROM filtered_rows WHERE {predicate}", dialect, untrusted_contract=True)
             if refusal:
                 raise DataContractException(
                     type="lint",
@@ -357,8 +366,10 @@ def resolve_server(
     """The server a run connects to: the contract's, with overrides and variables applied.
 
     The API's guards judge this same server. Resolved in another order there, a contract could
-    fail in the guard and still run.
+    fail in the guard and still run. Without a name, that is the first server.
     """
+    if server_name is None and data_contract.servers:
+        server_name = data_contract.servers[0].server
     server = resolve_server_overrides(get_server(data_contract, server_name), config, run)
     return normalize_server_format(_resolve_server_variables(server, variables))
 
@@ -440,6 +451,7 @@ def _report_dry_run(
     quality_ids: set[str] | None = None,
     tags: set[str] | None = None,
     config: Config | None = None,
+    untrusted_contract: bool = False,
 ) -> None:
     """Report the checks a run would execute, without reading any data.
 
@@ -458,7 +470,16 @@ def _report_dry_run(
             set_result(run, spec.key, ResultEnum.skipped, "Dry run: check not executed")
 
     if _runs_jsonschema_checks(server, check_categories, dimensions, quality_ids):
-        check_jsonschema(run, data_contract, server, schema_name=schema_name, config=config, dry_run=True, tags=tags)
+        check_jsonschema(
+            run,
+            data_contract,
+            server,
+            schema_name=schema_name,
+            config=config,
+            dry_run=True,
+            tags=tags,
+            untrusted_contract=untrusted_contract,
+        )
 
     # The blob checks read file metadata to decide which checks exist at all,
     # so they cannot be planned without reading. Say so rather than reporting a

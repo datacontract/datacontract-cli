@@ -1,3 +1,4 @@
+import re
 import typing
 from dataclasses import dataclass
 from enum import Enum
@@ -115,7 +116,7 @@ def to_avro_idl_stream(contract: OpenDataContractStandard, stream: typing.TextIO
     """Serialize the provided data contract specification into Avro IDL."""
     ir = _contract_to_avro_idl_ir(contract)
     if ir.description:
-        stream.write(f"/** {ir.description} */\n")
+        stream.write(_doc_comment(ir.description))
     stream.write(f"protocol {ir.name or 'Unnamed'} {{\n")
     for model_type in ir.model_types:
         _write_model_type(model_type, stream)
@@ -204,7 +205,9 @@ def _to_avro_primitive_logical_type(field_name: str, prop: SchemaProperty) -> Av
     return result
 
 
-def _to_avro_idl_type(field_name: str, prop: SchemaProperty) -> AvroField:
+def _to_avro_idl_type(field_name: str, prop: SchemaProperty, where: str) -> AvroField:
+    """`where` names the property, as the contract writes it."""
+    _avro_identifier(field_name, f"The name of {where}")
     if _is_primitive_type(prop):
         return _to_avro_primitive_logical_type(field_name, prop)
     else:
@@ -214,7 +217,10 @@ def _to_avro_idl_type(field_name: str, prop: SchemaProperty) -> AvroField:
         if logical_type == "array":
             if prop.items:
                 return AvroArrayField(
-                    field_name, prop.required or False, prop.description, _to_avro_idl_type(field_name, prop.items)
+                    field_name,
+                    prop.required or False,
+                    prop.description,
+                    _to_avro_idl_type(field_name, prop.items, where),
                 )
             else:
                 raise DataContractException(
@@ -228,7 +234,10 @@ def _to_avro_idl_type(field_name: str, prop: SchemaProperty) -> AvroField:
         elif logical_type == "map":
             if prop.map and prop.map.value:
                 return AvroMapField(
-                    field_name, prop.required or False, prop.description, _to_avro_idl_type(field_name, prop.map.value)
+                    field_name,
+                    prop.required or False,
+                    prop.description,
+                    _to_avro_idl_type(field_name, prop.map.value, where),
                 )
             else:
                 raise DataContractException(
@@ -254,7 +263,7 @@ def _to_avro_idl_type(field_name: str, prop: SchemaProperty) -> AvroField:
                     field_name,
                     prop.required or False,
                     prop.description,
-                    [_to_avro_idl_type(p.name, p) for p in prop.properties],
+                    [_to_avro_idl_type(p.name, p, f"property {p.name!r} of {where}") for p in prop.properties],
                 )
             else:
                 raise DataContractException(
@@ -280,7 +289,7 @@ def _generate_field_types(schema_obj: SchemaObject) -> list[AvroField]:
     result = []
     if schema_obj.properties:
         for prop in schema_obj.properties:
-            result.append(_to_avro_idl_type(prop.name, prop))
+            result.append(_to_avro_idl_type(prop.name, prop, f"property {prop.name!r} of schema {schema_obj.name!r}"))
     return result
 
 
@@ -290,14 +299,31 @@ def generate_model_types(contract: OpenDataContractStandard) -> list[AvroModelTy
         for schema_obj in contract.schema_:
             result.append(
                 AvroModelType(
-                    name=schema_obj.name, description=schema_obj.description, fields=_generate_field_types(schema_obj)
+                    name=_avro_identifier(schema_obj.name, f"The name of schema {schema_obj.name!r}", qualified=True),
+                    description=schema_obj.description,
+                    fields=_generate_field_types(schema_obj),
                 )
             )
     return result
 
 
 def _model_name_to_identifier(model_name: str):
-    return "".join([word.title() for word in model_name.split()])
+    # Avro IDL reads a dash between two words as part of the name.
+    return "".join(re.findall(r"[\w-]+", model_name.title()))
+
+
+def _avro_identifier(name: str, subject: str, qualified: bool = False) -> str:
+    """Refuse a name that is not an identifier, or with qualified, not a namespace and name such as sales.orders."""
+    parts = (name or "").split(".") if qualified else [name or ""]
+    if not all(part.isidentifier() for part in parts):
+        raise DataContractException(
+            type="general",
+            name="avro-idl-export",
+            reason=f"{subject} cannot be written as an Avro IDL identifier.",
+            result="failed",
+            message="Avro IDL type conversion failed.",
+        )
+    return name
 
 
 def _contract_to_avro_idl_ir(contract: OpenDataContractStandard) -> AvroIDLProtocol:
@@ -318,10 +344,17 @@ def _write_indent(indent: int, stream: typing.TextIO):
     stream.write("    " * indent)
 
 
+def _doc_comment(text: str) -> str:
+    # Avro IDL before 1.12 decodes \uXXXX after an odd run of backslashes before it looks for the end of a comment,
+    # so such a run is made even.
+    escaped = re.sub(r"(?<!\\)((?:\\\\)*)\\u", r"\1\\\\u", text).replace("*/", "*\\/")
+    return f"/** {escaped} */\n"
+
+
 def _write_field_description(field: AvroField, indent: int, stream: typing.TextIO):
     if field.description:
         _write_indent(indent, stream)
-        stream.write(f"/** {field.description} */\n")
+        stream.write(_doc_comment(field.description))
 
 
 def _write_field_type_definition(field: AvroField, indent: int, stream: typing.TextIO) -> str:
@@ -383,7 +416,7 @@ def _write_model_type(model: AvroModelType, stream: typing.TextIO):
     # Called once for each model
     if model.description:
         _write_indent(1, stream)
-        stream.write(f"/** {model.description} */\n")
+        stream.write(_doc_comment(model.description))
     _write_indent(1, stream)
     stream.write(f"record {model.name} {{\n")
     # Called for each model field

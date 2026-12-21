@@ -52,6 +52,23 @@ def test_configured_self_hosted_host_is_a_platform_url(monkeypatch):
     assert not is_platform_url("https://entropy.internal.example:9000/datacontracts/orders")
 
 
+@pytest.mark.parametrize(
+    "url",
+    ["http://entropy.internal.example/datacontracts/orders", "http://api.entropy-data.com/api/datacontracts/orders"],
+)
+def test_a_plain_http_url_is_not_a_platform_url(url, monkeypatch):
+    """The API key would travel unencrypted."""
+    monkeypatch.setenv("ENTROPY_DATA_HOST", "https://entropy.internal.example")
+
+    assert not is_platform_url(url)
+
+
+def test_a_self_hosted_host_on_plain_http_is_a_platform_url(monkeypatch):
+    monkeypatch.setenv("ENTROPY_DATA_HOST", "http://localhost:8080")
+
+    assert is_platform_url("http://localhost:8080/api/datacontracts/orders")
+
+
 def test_api_key_is_not_sent_to_an_unrelated_host(monkeypatch):
     """A contract location is whatever the user names it, so a third party that
     happens to serve a contract must not receive the Entropy Data API key."""

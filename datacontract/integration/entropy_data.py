@@ -27,7 +27,7 @@ def is_platform_url(url: str, config: "Config | None" = None) -> bool:
     if is_entropy_data_domain(url):
         return True
     return any(
-        configured is not None and _host_and_port(configured) == _host_and_port(url)
+        configured is not None and _origin(configured) == _origin(url)
         for configured in (
             config.get_entropy_data_host(),
             config.get_datamesh_manager_host(),
@@ -37,16 +37,20 @@ def is_platform_url(url: str, config: "Config | None" = None) -> bool:
 
 
 def is_entropy_data_domain(url: str) -> bool:
-    """True when `url` is on one of the platform's own domains, subdomains included."""
-    hostname, _ = _host_and_port(url)
-    return hostname is not None and any(
-        hostname == domain or hostname.endswith(f".{domain}")
-        for domain in ("entropy-data.com", "datamesh-manager.com", "datacontract-manager.com")
+    """True when `url` is an https URL on one of the platform's own domains, subdomains included."""
+    scheme, hostname, _ = _origin(url)
+    return (
+        scheme == "https"
+        and hostname is not None
+        and any(
+            hostname == domain or hostname.endswith(f".{domain}")
+            for domain in ("entropy-data.com", "datamesh-manager.com", "datacontract-manager.com")
+        )
     )
 
 
-def _host_and_port(url: str) -> tuple[str | None, int | None]:
-    """The host requests will connect to, parsed the way requests parses it, and the port.
+def _origin(url: str) -> tuple[str | None, str | None, int | None]:
+    """The scheme, the host requests will connect to, parsed the way requests parses it, and the port.
 
     Uses urllib3's parser -- the one requests routes on -- so the security check
     sees the same host the POST reaches: `urlparse` treats the backslash in
@@ -56,9 +60,9 @@ def _host_and_port(url: str) -> tuple[str | None, int | None]:
     """
     try:
         parsed = parse_url(url if "//" in url else f"https://{url}")
-        return parsed.host, parsed.port
+        return parsed.scheme, parsed.host, parsed.port
     except (LocationParseError, ValueError):
-        return None, None
+        return None, None, None
 
 
 # The check fields the `/api/test-results` API reads under a different name than the

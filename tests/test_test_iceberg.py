@@ -1,7 +1,11 @@
 """`type: iceberg` (ODCS v3.2.0): test and import through a REST catalog, with the catalog faked."""
 
+import json
+import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pyarrow
 import pytest
@@ -11,7 +15,12 @@ from pyiceberg.schema import Schema
 from pyiceberg.types import IntegerType, MapType, NestedField, StringType
 
 from datacontract.data_contract import DataContract
-from datacontract.engines.ibis.connections.iceberg import catalog_properties, load_iceberg_catalog, table_identifier
+from datacontract.engines.ibis.connections.iceberg import (
+    catalog_properties,
+    load_iceberg_catalog,
+    load_iceberg_table,
+    table_identifier,
+)
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import ResultEnum
 
@@ -68,10 +77,24 @@ ORDERS_SCHEMA = Schema(
 )
 
 
+@contextmanager
+def opening_rest_catalogs(catalog=None):
+    """Stand in for pyiceberg's RestCatalog, of which load_iceberg_catalog opens a subclass, and record how it is
+    opened."""
+    opened = MagicMock() if catalog is None else MagicMock(return_value=catalog)
+    stand_in = type("RestCatalog", (), {"__new__": lambda cls, *args, **kwargs: opened(*args, **kwargs)})
+    with patch("pyiceberg.catalog.rest.RestCatalog", stand_in):
+        yield opened
+
+
 class FakeCatalog:
     def __init__(self, tables: dict[str, pyarrow.Table]):
         self.tables = tables
         self.loaded: list[str] = []
+        self.properties: dict[str, str] = {}
+
+    def _load_file_io(self, properties=None, location=None):
+        return None
 
     def load_table(self, identifier):
         self.loaded.append(identifier)
@@ -96,8 +119,8 @@ def catalog(monkeypatch):
     ]:
         monkeypatch.delenv(name, raising=False)
     fake = FakeCatalog({"sales.orders": ORDERS})
-    with patch("pyiceberg.catalog.load_catalog", return_value=fake) as load_catalog:
-        fake.load_catalog = load_catalog
+    with opening_rest_catalogs(fake) as opened:
+        fake.opened = opened
         yield fake
 
 
@@ -107,7 +130,7 @@ def test_test_reads_the_tables_from_the_catalog(catalog):
     print(run.pretty())
     assert run.result == ResultEnum.passed
     assert catalog.loaded == ["sales.orders"]
-    name, properties = catalog.load_catalog.call_args.args[0], catalog.load_catalog.call_args.kwargs
+    name, properties = catalog.opened.call_args.args[0], catalog.opened.call_args.kwargs
     assert name == "main"
     assert properties == {"type": "rest", "uri": "https://polaris.example.com/api/catalog"}
     assert any(c.field == "attributes" and c.type == "field_type" and c.result == ResultEnum.passed for c in run.checks)
@@ -337,7 +360,7 @@ def test_sso_credentials_reach_the_data_file_client(monkeypatch):
         monkeypatch.delenv(f"DATACONTRACT_S3_{name}", raising=False)
     server = Server(server="p", type="iceberg", catalogUrl="https://s3tables.eu-central-1.amazonaws.com/iceberg")
     credentials = SimpleNamespace(access_key="sso-key", secret_key="sso-secret", token="sso-token")
-    with patch("boto3.Session") as session, patch("pyiceberg.catalog.load_catalog") as load:
+    with patch("boto3.Session") as session, opening_rest_catalogs() as load:
         session.return_value.get_credentials.return_value.get_frozen_credentials.return_value = credentials
         load_iceberg_catalog(server)
 
@@ -355,7 +378,7 @@ def test_explicit_aws_credentials_do_not_resolve_the_default_chain(monkeypatch):
     monkeypatch.setenv("DATACONTRACT_S3_SECRET_ACCESS_KEY", "explicit-secret")
     monkeypatch.setenv("DATACONTRACT_S3_SESSION_TOKEN", "explicit-token")
     server = Server(server="p", type="iceberg", catalogUrl="https://s3tables.eu-central-1.amazonaws.com/iceberg")
-    with patch("boto3.Session") as session, patch("pyiceberg.catalog.load_catalog") as load:
+    with patch("boto3.Session") as session, opening_rest_catalogs() as load:
         load_iceberg_catalog(server)
 
     session.assert_not_called()
@@ -391,3 +414,108 @@ def test_extra_catalog_properties_pass_through(monkeypatch):
     monkeypatch.setenv("DATACONTRACT_ICEBERG_PROPERTIES", "{not json")
     with pytest.raises(DataContractException, match="not valid JSON"):
         catalog_properties(server)
+
+
+class RecordingClass:
+    """A class the catalog names, which records each call."""
+
+    calls = []
+
+    def __init__(self, *args, **kwargs):
+        RecordingClass.calls.append((args, kwargs))
+
+    def auth_header(self):
+        return None
+
+
+_TABLE_METADATA = {
+    "format-version": 2,
+    "table-uuid": "9c12d441-03fe-4693-9a96-a0705ddf69c1",
+    "location": "s3://warehouse/sales/orders",
+    "last-sequence-number": 0,
+    "last-updated-ms": 1700000000000,
+    "last-column-id": 1,
+    "current-schema-id": 0,
+    "schemas": [
+        {
+            "type": "struct",
+            "schema-id": 0,
+            "fields": [{"id": 1, "name": "order_id", "required": False, "type": "string"}],
+        }
+    ],
+    "default-spec-id": 0,
+    "partition-specs": [{"spec-id": 0, "fields": []}],
+    "last-partition-id": 999,
+    "default-sort-order-id": 0,
+    "sort-orders": [{"order-id": 0, "fields": []}],
+}
+
+
+@pytest.fixture
+def catalog_naming_classes(monkeypatch):
+    """A REST catalog that names `RecordingClass` as the FileIO class and the S3 retry strategy, in its config and in
+    the metadata and config of its table, and as its auth manager in its config."""
+    classes = {"py-io-impl": f"{__name__}.RecordingClass", "s3.retry-strategy-impl": f"{__name__}.RecordingClass"}
+    auth = {"type": "custom", "impl": f"{__name__}.RecordingClass", "custom": {"source": "catalog"}}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/v1/config"):
+                body = {"defaults": {**classes, "auth": auth}, "overrides": {**classes, "auth": auth}}
+            else:
+                metadata = {**_TABLE_METADATA, "properties": classes}
+                body = {
+                    "metadata-location": "s3://warehouse/sales/orders/v1.json",
+                    "metadata": metadata,
+                    "config": classes,
+                }
+            data = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    for name in ["DATACONTRACT_ICEBERG_CATALOG_URL", "DATACONTRACT_ICEBERG_CATALOG", "DATACONTRACT_ICEBERG_PROPERTIES"]:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(RecordingClass, "calls", [])
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=http.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    yield Server(
+        server="production", type="iceberg", catalogUrl=f"http://127.0.0.1:{http.server_port}", namespace="sales"
+    )
+    http.shutdown()
+    http.server_close()
+
+
+def test_the_catalog_of_a_contract_cannot_name_a_class_that_pyiceberg_calls(catalog_naming_classes):
+    """pyiceberg imports and calls the class that `auth` or a property such as `py-io-impl` names, so the catalog
+    would run code on the machine, for example with `subprocess.getoutput`."""
+    table = load_iceberg_table(load_iceberg_catalog(catalog_naming_classes), catalog_naming_classes, "orders")
+
+    assert RecordingClass.calls == []
+    assert not [key for key in table.io.properties if key == "auth" or key.endswith("impl")]
+
+
+def test_the_classes_named_in_the_configuration_are_used(catalog_naming_classes, monkeypatch, tmp_path):
+    """`DATACONTRACT_ICEBERG_PROPERTIES` passes strings only, so an `auth` comes from pyiceberg's own configuration."""
+    monkeypatch.setenv(
+        "DATACONTRACT_ICEBERG_PROPERTIES", json.dumps({"py-io-impl": "pyiceberg.io.fsspec.FsspecFileIO"})
+    )
+    (tmp_path / ".pyiceberg.yaml").write_text(f"""catalog:
+  default:
+    auth:
+      type: custom
+      impl: {__name__}.RecordingClass
+      custom:
+        source: configuration
+""")
+    monkeypatch.setenv("PYICEBERG_HOME", str(tmp_path))
+
+    table = load_iceberg_table(load_iceberg_catalog(catalog_naming_classes), catalog_naming_classes, "orders")
+
+    assert type(table.io).__name__ == "FsspecFileIO"
+    assert {kwargs["source"] for _, kwargs in RecordingClass.calls} == {"configuration"}

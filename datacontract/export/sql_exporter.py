@@ -330,7 +330,7 @@ def _sql_comment(value: object) -> str:
 def _escape(text: str | None) -> str | None:
     if text is None:
         return None
-    return text.replace('"', '\\"')
+    return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def _truncate_mysql_comment(comment: str, max_chars: int) -> str:

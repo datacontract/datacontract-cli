@@ -7,7 +7,8 @@ name: Retry unstarted jobs
 # still means a failing test.
 
 on:
-  workflow_run:
+  # Never checks out the triggering run's code; its values reach the script only through env.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: ["CI"]
     types: [completed]
 

@@ -138,17 +138,17 @@ class KeyConstraintRule(BreakingChangeRule):
             return None
         direction = _flag_direction(entry)
         schema_path = entry.path.split(".properties.", 1)[0]
-        is_composite = any(
+        key_sizes = [
             sum(
                 1
                 for prop in ((_lookup(tree, schema_path) or {}).get("properties") or {}).values()
                 if prop.get("primaryKey")
             )
-            > 1
             for tree in (before, after)
-        )
-        if is_composite and direction in (Direction.TIGHTENS, Direction.LOOSENS):
-            # A column joining or leaving a composite key changes both its not-null and the key's uniqueness.
+        ]
+        if max(key_sizes) > 1 and min(key_sizes) > 0 and direction in (Direction.TIGHTENS, Direction.LOOSENS):
+            # A column joining or leaving a composite key that stays changes both its not-null and the key's
+            # uniqueness. A key added or removed as a whole only tightens or loosens.
             direction = Direction.BOTH
         return RuleEvaluation(self.rule_id, direction, _change_message("key constraint", entry))
 

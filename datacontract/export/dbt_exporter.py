@@ -7,7 +7,14 @@ from open_data_contract_standard.model import Description, OpenDataContractStand
 
 from datacontract.export.exporter import Exporter, _check_schema_name_for_export
 from datacontract.export.sql_type_converter import convert_to_sql_type
-from datacontract.integration.dbt_test_mapping import field_to_data_tests
+from datacontract.integration.dbt_test_mapping import (
+    _column_argument,
+    _for_dbt_templates,
+    _is_must_quote_name,
+    _plain_text,
+    field_to_data_tests,
+)
+from datacontract.model.exceptions import DataContractException
 
 _DBT_BARE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -59,6 +66,7 @@ def _get_server_by_name(data_contract: OpenDataContractStandard, name: str):
 
 
 def to_dbt_models_yaml(odcs: OpenDataContractStandard, server: str = None) -> str:
+    odcs = _for_dbt_templates(odcs)
     dbt = {
         "version": 2,
         "models": [],
@@ -93,6 +101,17 @@ def to_dbt_staging_sql(odcs: OpenDataContractStandard, model_name: str, model_va
 
 
 def to_dbt_sources_yaml(odcs: OpenDataContractStandard, server: str = None):
+    names = [("contract id", odcs.id)] + [("schema name", schema_obj.name) for schema_obj in odcs.schema_ or []]
+    for kind, name in names:
+        if name and ("'" in name or "\\" in name):
+            raise DataContractException(
+                type="dbt",
+                name="export dbt-sources",
+                reason=f"The {kind} {name!r} has a ' or a \\, which dbt writes into the source() call of its "
+                "tests as it is.",
+                engine="datacontract-cli",
+            )
+    odcs = _for_dbt_templates(odcs)
     source = {"name": odcs.id}
     dbt = {
         "version": 2,
@@ -182,7 +201,13 @@ def _primary_key(schema_object: SchemaObject) -> List[str]:
 
 
 def _composite_key_tests(primary_key: List[str]) -> list:
-    return [{"dbt_utils.unique_combination_of_columns": {"arguments": {"combination_of_columns": primary_key}}}]
+    return [
+        {
+            "dbt_utils.unique_combination_of_columns": {
+                "arguments": {"combination_of_columns": [_column_argument(c) for c in primary_key]}
+            }
+        }
+    ]
 
 
 def _to_dbt_model_type(model_type: Optional[str]):
@@ -230,6 +255,9 @@ def _to_column(
     is_single_pk: bool = False,
 ) -> dict:
     column = {"name": prop.name}
+    # dbt writes a column name into its generic tests as it is, unless the column is quoted.
+    if _is_must_quote_name(_plain_text(prop.name)):
+        column["quote"] = True
     adapter_type = adapter_type or "snowflake"
     dbt_type = convert_to_sql_type(prop, adapter_type)
 
