@@ -9,13 +9,16 @@ permissions:
 name: Release
 jobs:
   test:
-    uses: ./.github/workflows/ci.yaml
-    secrets: inherit
+    uses: ./.github/workflows/ci.yaml # zizmor: ignore[self-repository]
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   check_version:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: check tag version == pyproject.version
         id: version
         run: |
@@ -28,15 +31,9 @@ jobs:
           if [[ "$TAG" != "v$PROJECT_VERSION" ]]; then exit 1; fi
       - name: Check tag version > pypi version
         uses: maybe-hello-world/pyproject-check-version@cb964e82b3c8a0b1cedb117da63e1761c46600b8 # v4
-        id: versioncheck
         with:
           pyproject-path: "./pyproject.toml"
           test-regex: "[0-9]+.[0-9]+.[0-9]+-.+"
-      - name: check output
-        run: |
-          echo "Output: ${{ steps.versioncheck.outputs.local_version_is_higher }}"  # 'true' or 'false
-          echo "Local version: ${{ steps.versioncheck.outputs.local_version }}"     # e.g., 0.1.1
-          echo "Public version: ${{ steps.versioncheck.outputs.public_version }}"   # e.g., 0.1.0
 
   build:
     runs-on: ubuntu-24.04
@@ -51,11 +48,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up Python ${{matrix.python-version}}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{matrix.python-version}}
-          cache: 'pip' # caching pip dependencies
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip setuptools wheel build && \
@@ -101,9 +98,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Extract changelog for version
         run: |
-          VERSION="${{ github.ref_name }}"
+          VERSION="$GITHUB_REF_NAME"
           VERSION="${VERSION#v}"  # Strip 'v' prefix
           # Extract section between this version header and next version header
           sed -n "/^## \[$VERSION\]/,/^## \[/p" CHANGELOG.md | head -n -1 > release_notes.md
@@ -124,7 +123,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: >-
           gh release create
-          '${{ github.ref_name }}'
+          "$GITHUB_REF_NAME"
           --repo '${{ github.repository }}'
           --notes-file release_notes.md
       - name: Upload artifact signatures to GitHub Release
@@ -135,7 +134,7 @@ jobs:
         # sigstore-produced signatures and certificates.
         run: >-
           gh release upload
-          '${{ github.ref_name }}' dist/**
+          "$GITHUB_REF_NAME" dist/**
           --repo '${{ github.repository }}'
 
   publish-to-testpypi:
@@ -170,6 +169,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Docker meta
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -189,13 +190,13 @@ jobs:
       - name: Login to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Login to Docker Hardened Images (dhi.io)
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: dhi.io
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Build and push
         id: build
@@ -245,7 +246,7 @@ jobs:
       - name: Login to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Login to AWS ECR
@@ -257,7 +258,7 @@ jobs:
         # along with the image; `docker buildx imagetools create` would copy the
         # manifest only and leave the signature behind on Docker Hub.
         run: |
-          VERSION="${{ github.ref_name }}"
+          VERSION="$GITHUB_REF_NAME"
           VERSION="${VERSION#v}"  # Strip 'v' prefix to match Docker Hub tag
           SOURCE="docker.io/datacontract/cli:${VERSION}"
           TARGET="public.ecr.aws/s4e5k7s9/datacontract-cli"

@@ -1,6 +1,9 @@
 import logging
 import re
 import socket
+import tempfile
+import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, List, Optional
 
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty, Server
@@ -30,6 +33,44 @@ def _import_duckdb():
         raise ImportError("duckdb is required for this server type. Install with: pip install datacontract-cli[duckdb]")
 
 
+_AZURE_STORAGE_HOST = (
+    r"\.(blob|dfs)\.(core\.(windows\.net|chinacloudapi\.cn|usgovcloudapi\.net)|fabric\.microsoft\.com)(/|$)"
+)
+
+# The URLs each remote server type is read from. duckdb reads any other location from this machine's disk,
+# and takes S3 options such as the endpoint from a query string.
+_REMOTE_LOCATION = {
+    "s3": re.compile(r"s3[an]?://[^?#]*\Z"),
+    "gcs": re.compile(r"(gs|gcs|s3)://[^?#]*\Z"),  # duckdb's S3 reader needs s3:// for GCS
+    # The host receives an access token, so it is either an account or container name or one of Microsoft's. DuckDB
+    # takes the host of `az://` from its first dot on and that of `abfss://` from after its first `@`, wherever that
+    # is, so an `@` may only follow a container name, or the `{model}` that is checked again filled in.
+    "azure": re.compile(
+        rf"(abfss?|az|azure|wasbs?)://((?:[\w$-]|\{{model\}})+@)?(?![^@]*@)[\w$-]+({_AZURE_STORAGE_HOST}|/|$)"
+        r"|https://[a-z0-9]+\.blob\.core\.windows\.net/"
+    ),
+}
+
+
+def check_remote_location(server: Server, schemas: List[SchemaObject] | None = None) -> None:
+    """Refuse a remote server whose location, also with each schema name filled in, is not a URL of its storage.
+
+    The sandbox lets a contract read its own location, so a local path there would be readable.
+    """
+    pattern = _REMOTE_LOCATION.get(server.type)
+    location = server.location or ""
+    locations = [location] + [_model_path(location, schema.name) for schema in schemas or []]
+    refused = next((each for each in locations if pattern is not None and not pattern.match(each)), None)
+    if refused is None:
+        return
+    raise DataContractException(
+        type="connection",
+        name="invalid_location",
+        reason=f"The location '{refused}' of the {server.type} server is not a URL of that storage, so it is not read.",
+        engine="datacontract-cli",
+    )
+
+
 def get_duckdb_connection(
     data_contract: OpenDataContractStandard,
     server: Server,
@@ -41,6 +82,8 @@ def get_duckdb_connection(
 ) -> "duckdb.DuckDBPyConnection":
     duckdb = _import_duckdb()
     config = Config.resolve(config)
+    if untrusted_contract:
+        check_remote_location(server, data_contract.schema_)
     own_connection = duckdb_connection is None
     if own_connection:
         con = duckdb.connect(database=":memory:")
@@ -91,6 +134,7 @@ def get_duckdb_connection(
                 continue
             model_path = _model_path(path, model_name)
             run.log_info(f"Creating table {model_name} for {model_path}")
+            view, raw_view, location = _quote(model_name), _quote(f"{model_name}__raw__"), _sql_literal(model_path)
 
             if server.format == "metadata":
                 if server.type == "s3":
@@ -112,18 +156,18 @@ def get_duckdb_connection(
                 columns = to_json_types(schema_obj)
                 if columns is None:
                     con.sql(f"""
-                            CREATE VIEW "{model_name}" AS SELECT * FROM read_json_auto('{model_path}', format='{json_format}', hive_partitioning=1);
+                            CREATE VIEW {view} AS SELECT * FROM read_json_auto('{location}', format='{json_format}', hive_partitioning=1);
                             """)
                 else:
                     con.sql(
                         # A value of the wrong type reads as NULL, so the other checks on its column still run;
                         # the JSON Schema check reports the value itself
-                        f"""CREATE VIEW "{model_name}" AS SELECT * FROM read_json_auto('{model_path}', format='{json_format}', columns={columns}, hive_partitioning=1, ignore_errors=true);"""
+                        f"""CREATE VIEW {view} AS SELECT * FROM read_json_auto('{location}', format='{json_format}', columns={_sql_struct(columns)}, hive_partitioning=1, ignore_errors=true);"""
                     )
                     add_nested_views(con, model_name, schema_obj.properties)
                 # Raw view without the columns= projection to check for absent columns (check_property_is_present)
                 con.sql(
-                    f"""CREATE VIEW "{model_name}__raw__" AS SELECT * FROM read_json_auto('{model_path}', format='{json_format}', hive_partitioning=1);"""
+                    f"""CREATE VIEW {raw_view} AS SELECT * FROM read_json_auto('{location}', format='{json_format}', hive_partitioning=1);"""
                 )
             elif server.format == "parquet":
                 create_view_with_schema_union(con, schema_obj, model_path, "read_parquet", to_parquet_types)
@@ -132,12 +176,12 @@ def get_duckdb_connection(
                     con, schema_obj, model_path, "read_csv", to_csv_types, read_options=_csv_encoding_options(server)
                 )
             elif server.format == "delta":
-                con.sql(f"""CREATE VIEW "{model_name}" AS SELECT * FROM delta_scan('{model_path}');""")
+                con.sql(f"""CREATE VIEW {view} AS SELECT * FROM delta_scan('{location}');""")
             elif server.format == "xml":
                 create_xml_views(con, schema_obj, model_path)
             elif server.format == "xlsx":
                 create_xlsx_views(con, schema_obj, model_path)
-            table_info = con.sql(f"PRAGMA table_info({_quote(model_name)});").fetchall()
+            table_info = con.sql(f"DESCRIBE {view}").fetchall()
             if table_info:
                 run.log_info(f"DuckDB Table Info: {table_info}")
     return con
@@ -191,6 +235,17 @@ def restrict_to_paths(con, paths: list[str]) -> None:
     Must run after the extensions are loaded (installing one needs access this
     takes away) and before any contract-supplied SQL.
     """
+    # httpfs copies the AWS variables of the environment into these settings, where a query can read them.
+    # The S3 secret holds the credentials a read needs.
+    for (name,) in con.sql(
+        "SELECT name FROM duckdb_settings() "
+        "WHERE name IN ('s3_access_key_id', 's3_secret_access_key', 's3_session_token')"
+    ).fetchall():
+        con.sql(f"RESET {name}")
+    # duckdb allows its temporary directory on its own, and by default every in-memory connection of this
+    # process spills into the same `.tmp`. duckdb creates this one when it spills and removes it on close.
+    temp_directory = Path(tempfile.gettempdir()) / f"datacontract-duckdb-{uuid.uuid4().hex}"
+    con.sql(f"SET temp_directory = '{_sql_literal(temp_directory)}'")
     directories = sorted({_glob_root(p) for p in paths if _is_glob(p)})
     files = sorted({p for p in paths if not _is_glob(p)})
     if directories:
@@ -209,6 +264,10 @@ def _glob_root(path: str) -> str:
     cut = min((path.find(c) for c in _GLOB_CHARACTERS if c in path), default=len(path))
     root = path[:cut].rstrip("/")
     return root or "/"
+
+
+def _sql_struct(values: dict[str, str]) -> str:
+    return "{" + ", ".join(f"'{_sql_literal(k)}': '{_sql_literal(v)}'" for k, v in values.items()) + "}"
 
 
 def _sql_list(values: list[str]) -> str:
@@ -241,7 +300,7 @@ def _csv_encoding_options(server: Server) -> str:
     encoding = _duckdb_encoding(server)
     if not encoding or encoding == "utf-8":
         return ""
-    return f", encoding='{encoding}'"
+    return f", encoding='{_sql_literal(encoding)}'"
 
 
 def create_view_with_schema_union(
@@ -249,41 +308,32 @@ def create_view_with_schema_union(
 ):
     """Create a view by unioning empty schema table with data files using union_by_name"""
     converted_types = type_converter(schema_obj)
-    model_name = schema_obj.name
+    view, raw_view = _quote(schema_obj.name), _quote(f"{schema_obj.name}__raw__")
+    source = f"{read_function}('{_sql_literal(model_path)}', union_by_name=true, hive_partitioning=1{read_options})"
 
     # Raw view to check for absent columns (check_property_is_present)
-    con.sql(
-        f"""CREATE VIEW "{model_name}__raw__" AS
-            SELECT * FROM {read_function}('{model_path}', union_by_name=true, hive_partitioning=1{read_options});"""
-    )
+    con.sql(f"CREATE VIEW {raw_view} AS SELECT * FROM {source};")
 
     if converted_types:
         # Create empty table with contract schema
-        columns_def = [f'"{col_name}" {col_type}' for col_name, col_type in converted_types.items()]
-        create_empty_table = f"""CREATE TABLE "{model_name}" ({", ".join(columns_def)});"""
-        con.sql(create_empty_table)
+        # con.type() only parses, so a type that carries more than a type is an error instead of SQL
+        columns_def = [
+            f"{_quote(col_name)} {con.type(str(col_type))}" for col_name, col_type in converted_types.items()
+        ]
+        con.sql(f"CREATE TABLE {view} ({', '.join(columns_def)});")
 
         # Like DuckDB's own identifiers, a column in the data answers to its name in any case
-        headers = {
-            row[0].lower(): row[0]
-            for row in con.sql(
-                f"DESCRIBE SELECT * FROM {read_function}('{model_path}', union_by_name=true, hive_partitioning=1{read_options})"
-            ).fetchall()
-        }
+        headers = {row[0].lower(): row[0] for row in con.sql(f"DESCRIBE SELECT * FROM {source}").fetchall()}
         selected_columns = ", ".join(
             f"{_quote(headers[name.lower()])} AS {_quote(name)}" for name in converted_types if name.lower() in headers
         )
 
         # Insert data into table by name, but only columns existing in contract and data
         if selected_columns:
-            insert_data_sql = f"""INSERT INTO "{model_name}" BY NAME
-                (SELECT {selected_columns} FROM {read_function}('{model_path}', union_by_name=true, hive_partitioning=1{read_options}));"""
-            con.sql(insert_data_sql)
+            con.sql(f"INSERT INTO {view} BY NAME (SELECT {selected_columns} FROM {source});")
     else:
         # Fallback
-        con.sql(
-            f"""CREATE VIEW "{model_name}" AS SELECT * FROM {read_function}('{model_path}', union_by_name=true, hive_partitioning=1{read_options});"""
-        )
+        con.sql(f"CREATE VIEW {view} AS SELECT * FROM {source};")
 
 
 # read_xml refuses files above 16 MB by default, with a SAX parsing error; a file is read whole either way
@@ -302,8 +352,7 @@ def create_xml_views(con, schema_obj: SchemaObject, model_path: str):
     )
     columns = to_json_types(_as_read_by_read_xml(schema_obj))
     if columns:
-        struct = ", ".join(f"'{_sql_literal(name)}': '{_sql_literal(sql_type)}'" for name, sql_type in columns.items())
-        typed = f"{read_xml}, columns={{{struct}}})"
+        typed = f"{read_xml}, columns={_sql_struct(columns)})"
     else:
         typed = f"{read_xml})"
     con.sql(f"CREATE VIEW {_quote(record_element)} AS {_xml_as_contract(con, typed, schema_obj)};")
@@ -735,20 +784,21 @@ def _attach_mysql(
 ) -> None:
     """ATTACH MySQL as ``mysqldb``, read-only.
 
-    The password goes in a secret, as DuckDB echoes the ATTACH string in its errors.
+    The parameters go in a secret: DuckDB echoes an ATTACH string in its errors, and in a
+    string a host or database name from the contract could add connection options.
     Read-only so a check cannot change the server. The catalog stays attached
     while the checks run, so DuckDB can push them down to MySQL.
     """
     _wait_for_mysql_greeting(host, port, connect_timeout)
-    parts = [f"host={host}", f"port={port}", f"user={user}"]
+    options = {"HOST": host, "PORT": port, "USER": user, "PASSWORD": password}
     if database:
-        parts.append(f"database={database}")
-    conn_str = " ".join(parts).replace("'", "''")
-    con.execute("CREATE TEMPORARY SECRET mysqldb_password (TYPE mysql, PASSWORD ?)", [password])
+        options["DATABASE"] = database
+    parameters = ", ".join(f"{name} ?" for name in options)
+    con.execute(f"CREATE TEMPORARY SECRET mysqldb_login (TYPE mysql, {parameters})", list(options.values()))
     try:
-        con.execute(f"ATTACH '{conn_str}' AS mysqldb (TYPE mysql, SECRET mysqldb_password, READ_ONLY)")
+        con.execute("ATTACH '' AS mysqldb (TYPE mysql, SECRET mysqldb_login, READ_ONLY)")
     finally:
-        con.execute("DROP TEMPORARY SECRET mysqldb_password")
+        con.execute("DROP TEMPORARY SECRET mysqldb_login")
 
 
 def _wait_for_mysql_greeting(host: str, port: int, timeout: int) -> None:
@@ -797,7 +847,6 @@ def _sql_literal(value) -> str:
 def setup_s3_connection(con, server: Server, config: Config | None = None):
     """boto3 resolves the credentials because duckdb's ``PROVIDER credential_chain`` cannot read an SSO cache."""
     _load_extension(con, "httpfs", "s3")
-    _load_extension(con, "aws", "s3")
     s3_endpoint = "s3.amazonaws.com"
     use_ssl = "true"
     url_style = "vhost"
@@ -882,23 +931,9 @@ def setup_azure_connection(con, server: Server, config: Config, untrusted_contra
 
 
 def to_azure_storage_account(location: str) -> str | None:
-    """
-    Converts a storage location string to extract the storage account name.
-    ODCS v3.0 has no explicit field for the storage account. It uses the location field, which is a URI.
-    This function parses a storage location string to identify and return the
-    storage account name. It handles two primary patterns:
-    1. Protocol://containerName@storageAccountName
-    2. Protocol://storageAccountName
-    :param location: The storage location string to parse, typically following
-                     the format protocol://containerName@storageAccountName. or
-                     protocol://storageAccountName.
-    :return: The extracted storage account name if found, otherwise None
-    """
-    # to catch protocol://containerName@storageAccountName. pattern from location
-    match = re.search(r"(?<=@)([^.]*)", location, re.IGNORECASE)
-    if match:
-        return match.group()
-    else:
-        # to catch protocol://storageAccountName. pattern from location
-        match = re.search(r"(?<=//)(?!@)([^.]*)", location, re.IGNORECASE)
-    return match.group() if match else None
+    """The storage account of a location whose host is one of Azure storage, such as
+    `container@account.dfs.core.windows.net`. ODCS has no field for it. DuckDB sends the Azure login to
+    `https://<account>.blob.core.windows.net` for a location that names no account, so any other text here would
+    send it elsewhere."""
+    match = re.match(rf"[a-z]+://([^/@?#]*@)?([a-z0-9]+){_AZURE_STORAGE_HOST}", location, re.IGNORECASE)
+    return match.group(2) if match else None

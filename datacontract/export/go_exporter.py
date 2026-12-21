@@ -121,6 +121,10 @@ def get_subtype(prop: SchemaProperty, nested_types: dict, type_name: str, camel_
 
 def generate_go_type(schema_obj: SchemaObject, model_name: str) -> List[str]:
     go_types = []
+    # A name is written as a Go identifier and into a struct tag; a line break or a quote in it would end either.
+    for name in [model_name, *(prop.name for prop in schema_obj.properties or [])]:
+        if not name.isidentifier():
+            raise ValueError(f"{name!r} cannot be written as a Go identifier.")
     type_name = to_camel_case(model_name)
     lines = [f"type {type_name} struct {{"]
 
@@ -140,6 +144,7 @@ def generate_go_type(schema_obj: SchemaObject, model_name: str) -> List[str]:
 
             go_type = go_type if prop.required else f"*{go_type}"
             description = prop.description or ""
+            description = description.replace("\n", "\n    // ")
             comment = f"  // {description}" if description else ""
 
             lines.append(f'    {camel_case_name} {go_type} `json:"{json_tag}" avro:"{avro_tag}"`{comment}')

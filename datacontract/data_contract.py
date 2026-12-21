@@ -170,6 +170,7 @@ class DataContract:
                 config=self._config,
                 use_declared_api_version=True,
                 configured_host_only=self._untrusted_contract,
+                public_schema_only=self._untrusted_contract and not self._allow_private_network,
             )
             run.checks.append(
                 Check(

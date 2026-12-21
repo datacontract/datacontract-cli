@@ -366,6 +366,42 @@ def _keyed(*names):
             id="freshness-element-resolved",
         ),
         pytest.param(
+            _contract(sla=_freshness(1, element="orders.audit.updated_at")),
+            _contract(sla=_freshness(48, element="orders.audit.updated_at")),
+            {Direction.LOOSENS},
+            id="nested-freshness-longer",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1, element="orders.audit.updated_at")),
+            _contract(),
+            {Direction.LOOSENS},
+            id="nested-freshness-removed",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1)),
+            _contract(sla=_freshness(1, element="orders.audit.updated_at")),
+            {Direction.BOTH},
+            id="freshness-moved-to-nested-field",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1, element="orders.audit.updated_at, orders.audit.created_at")),
+            _contract(sla=_freshness(48, element="orders.audit.updated_at, orders.audit.created_at")),
+            set(),
+            id="freshness-several-elements-unchecked",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1, element="orders..updated_at")),
+            _contract(sla=_freshness(48, element="orders..updated_at")),
+            set(),
+            id="freshness-empty-name-unchecked",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1, element="orders")),
+            _contract(sla=_freshness(48, element="orders")),
+            set(),
+            id="freshness-schema-only-unchecked",
+        ),
+        pytest.param(
             _contract(sla=[{"property": "latency", "value": "1s"}]),
             _contract(sla=[{"property": "latency", "value": "5s"}]),
             set(),

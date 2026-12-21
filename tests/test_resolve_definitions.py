@@ -152,6 +152,17 @@ def test_absolute_url_other_host_does_not_send_api_key(env):
 
 
 @responses.activate
+def test_plain_http_url_on_the_configured_host_does_not_send_api_key(env):
+    """The key would travel unencrypted."""
+    plain_http_url = "http://api.entropy-data.com/x/definitions/y"
+    responses.add(responses.GET, plain_http_url, body=_definition_body(logicalType="string"), status=200)
+
+    inline_definitions_into_data_contract(_contract(_prop_referencing(plain_http_url)))
+
+    assert "x-api-key" not in responses.calls[0].request.headers
+
+
+@responses.activate
 def test_other_host_rejecting_anonymous_request_raises(env):
     """The typical consequence of fetching a foreign host anonymously is a
     401 -- which must surface as a contract error, not a silent skip."""

@@ -8,9 +8,14 @@ the wrong table.
 """
 
 import pytest
+import sqlglot
 from open_data_contract_standard.model import Server
+from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
 
+from datacontract.engines.checks.sql_guard import dialect_for_server_type
 from datacontract.engines.ibis.native_type import fetch_native_types
+from datacontract.engines.ibis.snowflake_structured_types import fetch_structured_types
 
 
 class _RecordingBackend:
@@ -100,3 +105,48 @@ def test_schema_name_is_escaped():
 
     fetch_native_types(con, Server(type="sqlserver", schema="it's"), "my_table")
     assert "upper('it''s')" in con.queries[0]
+
+
+@pytest.mark.parametrize("name", ["o'; DROP TABLE t; --", "o\\'; DROP TABLE t; --", "o\\"])
+@pytest.mark.parametrize(
+    "server",
+    [
+        Server(type="snowflake"),
+        Server(type="databricks"),
+        Server(type="clickhouse", database="d"),
+        Server(type="bigquery", project="p", dataset="d"),
+        Server(type="postgres"),
+        Server(type="sqlserver"),
+        Server(type="oracle"),
+        Server(type="trino"),
+    ],
+    ids=lambda server: server.type,
+)
+def test_a_name_stays_a_string_in_the_catalog_query(server, name):
+    """Snowflake, Databricks, ClickHouse and BigQuery read a backslash as an escape, so doubling quotes is not enough."""
+    con = _RecordingBackend([])
+
+    fetch_native_types(con, server, name)
+
+    dialect = dialect_for_server_type(server.type)
+    for query in con.queries:
+        (statement,) = sqlglot.parse(query, dialect=dialect)
+        assert name in [literal.this for literal in statement.find_all(exp.Literal)]
+
+
+@pytest.mark.parametrize("project", ["p`.x; DROP TABLE t; --", "p\\`.x; DROP TABLE t; --"])
+def test_a_bigquery_project_stays_an_identifier_in_the_catalog_query(project):
+    con = _RecordingBackend([])
+
+    fetch_native_types(con, Server(type="bigquery", project=project, dataset="d"), "orders")
+
+    assert len(sqlglot.parse(con.queries[0], dialect="bigquery")) == 1
+
+
+def test_a_snowflake_structured_type_lookup_keeps_a_name_as_a_string():
+    con = _RecordingBackend([])
+
+    fetch_structured_types(con, Server(type="snowflake", database="d", schema="s"), "o\\'); DROP TABLE t; --")
+
+    tokens = Dialect.get_or_raise("snowflake").tokenize(con.queries[0])
+    assert not [token for token in tokens if token.text.upper() == "DROP"]

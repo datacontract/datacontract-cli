@@ -11,10 +11,24 @@ from typing import Optional
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
 
 # `Subquery` covers a parenthesized select, `SetOperation` a UNION/INTERSECT/EXCEPT.
 # A `WITH ... SELECT` parses as a Select carrying the CTEs.
 _READ_ONLY = (exp.Select, exp.SetOperation, exp.Subquery)
+
+# What still writes when nested in one of those: a data-modifying CTE, and `SELECT ... INTO`.
+_WRITES = (exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Into)
+
+# Hive's and Spark's `TRANSFORM ... USING '<command>'` pipes the rows through a program on the engine.
+_RUNS_A_PROGRAM = (exp.QueryTransform,)
+
+# DuckDB functions that run SQL given as text, which this guard cannot read. The mysql
+# ones send it to the attached server as is, with what MySQL's own SQL can do.
+_RUNS_SQL_TEXT = frozenset({"query", "json_execute_serialized_sql", "mysql_query", "mysql_execute"})
+
+# DuckDB functions that return the settings of the server, which can hold its AWS login, or load that login.
+_READS_THE_SERVERS_LOGIN = frozenset({"current_setting", "duckdb_settings", "load_aws_credentials"})
 
 # The SQL dialect a quality rule is written in, per ODCS server type. Without it a
 # dialect-specific query is parsed as generic SQL and refused for syntax its own
@@ -88,30 +102,55 @@ def refusal_reason(query: str, dialect: Optional[str] = None) -> Optional[str]:
     through, and so is one that holds a second statement -- a trailing
     `; DROP TABLE orders` must never reach the data source.
     """
+    read = sqlglot_dialect_by_name(dialect)
+    if isinstance(read, str) and not Dialect.get(read):
+        # An unknown dialect name is about the parser, not the query, so read it as generic SQL
+        # rather than refuse a query for how it was labelled.
+        read, dialect = None, None
     try:
-        statements = sqlglot.parse(query, dialect=sqlglot_dialect_by_name(dialect))
-    except sqlglot.errors.SqlglotError as e:
+        statements = sqlglot.parse(query, dialect=read)
+    except Exception as e:
         return _unreadable(e, dialect)
-    except Exception:
-        # An unknown dialect name is about the parser, not the query, so try the
-        # default dialect rather than refuse a query for how it was labelled.
-        try:
-            statements = sqlglot.parse(query)
-        except sqlglot.errors.SqlglotError as e:
-            return _unreadable(e, None)
-        except Exception:
-            statements = []
 
     # A trailing semicolon parses as an extra empty statement.
     statements = [statement for statement in statements if statement is not None]
-    if len(statements) == 1 and isinstance(statements[0], _READ_ONLY):
-        return None
-    return "A quality rule query must be a single read-only query, so it was not executed."
+    if len(statements) != 1 or not isinstance(statements[0], _READ_ONLY) or statements[0].find(*_WRITES):
+        return "A quality rule query must be a single read-only query, so it was not executed."
+    if statements[0].find(*_RUNS_A_PROGRAM):
+        return "The query runs a program with TRANSFORM, so it was not executed."
+    comments = [comment for token in Dialect.get_or_raise(read).tokenize(query) for comment in token.comments]
+    # Some engines end a block comment at the first `*/`, others nest them, so a `/*` inside a block comment can hide
+    # a statement from this guard. A line comment ends at the line break, apart from the case below. The tokens hold
+    # the text of both kinds, as it stands between the delimiters.
+    if any("/*" in comment and f"/*{comment}*/" in query for comment in comments):
+        return (
+            "The query has a block comment that contains `/*`, which data sources end in different places, "
+            "so it was not executed."
+        )
+    # Spark continues a `--` comment onto the next line when the line ends in a backslash. Comments of both kinds
+    # count, as a block comment of the same text elsewhere in the query would make a line comment look like one.
+    if dialect in ("databricks", "hive", "spark") and any(comment.endswith("\\") for comment in comments):
+        return (
+            "The query has a comment that ends in a backslash, which Spark continues on the next line, "
+            "so it was not executed."
+        )
+    if dialect == "duckdb":
+        for function in statements[0].find_all(exp.Anonymous):
+            if function.name.lower() in _RUNS_SQL_TEXT:
+                return f"The query runs SQL given as text with {function.name}, so it was not executed."
+            if function.name.lower() in _READS_THE_SERVERS_LOGIN:
+                return (
+                    f"The query reads the settings or the login of the server with {function.name}, "
+                    "so it was not executed."
+                )
+    return None
 
 
-def _unreadable(error: sqlglot.errors.SqlglotError, dialect: Optional[str]) -> str:
+def _unreadable(error: Exception, dialect: Optional[str]) -> str:
     # `str(error)` of a ParseError carries terminal escape codes around the offending token.
-    if isinstance(error, sqlglot.errors.ParseError) and error.errors:
+    if not isinstance(error, sqlglot.errors.SqlglotError):
+        detail = "the parser failed on it"
+    elif isinstance(error, sqlglot.errors.ParseError) and error.errors:
         first = error.errors[0]
         description = first["description"]
         # e.g. "Required keyword: 'this' missing for <class 'sqlglot.expressions.Where'>"

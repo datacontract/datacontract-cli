@@ -18,11 +18,14 @@ The API requires the `api` extra:
 pip install 'datacontract-cli[api]'
 ```
 
-Start the server:
+Set an API key and start the server:
 
 ```bash
+export DATACONTRACT_CLI_API_KEY=<your-secret-key-such-as-a-random-uuid>
 datacontract api
 ```
+
+The server does not start without an API key, see [Secure the API](#secure-the-api).
 
 | Option | Default | Description |
 |---|---|---|
@@ -39,7 +42,7 @@ datacontract api --port 1234 --root_path /datacontract
 ## OpenAPI / Swagger UI
 
 Once running, open the interactive OpenAPI documentation (Swagger UI) at
-[http://localhost:4242](http://localhost:4242). You can execute the commands directly from the UI.
+[http://localhost:4242](http://localhost:4242). You can execute the commands directly from the UI, after entering the API key under **Authorize**.
 
 The OpenAPI 3.1 document itself is served at `http://localhost:4242/openapi.json` and can be fed to
 a client generator:
@@ -54,6 +57,7 @@ POST a data contract as the request body to `/test` and receive the test results
 
 ```bash
 curl -X POST "http://localhost:4242/test?server=production" \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   --data-binary @datacontract.yaml
 ```
 
@@ -63,6 +67,7 @@ You can also send the YAML inline with `-H 'Content-Type: application/yaml'`.
 
 ```bash
 curl -X POST "http://localhost:4242/export?format=sql" \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   --data-binary @datacontract.yaml
 ```
 
@@ -74,6 +79,7 @@ Both comparison endpoints take the same JSON body: `v1` (before) and `v2` (after
 
 ```bash
 curl -X POST "http://localhost:4242/changelog" \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "v1": "'"$(cat v1.odcs.yaml)"'",
@@ -85,6 +91,7 @@ curl -X POST "http://localhost:4242/changelog" \
 
 ```bash
 curl -X POST "http://localhost:4242/breaking" \
+  -H "x-api-key: $DATACONTRACT_CLI_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "v1": "'"$(cat v1.odcs.yaml)"'",
@@ -129,29 +136,35 @@ Alternatively, `POST /test` accepts credentials per request via `datacontract-*`
 
 ## Secure the API
 
-Set `DATACONTRACT_CLI_API_KEY` to a secret value (such as a random UUID) to require authentication. Every endpoint then requires the header `x-api-key` with the correct key, and answers `401` when it is missing and `403` when it is wrong.
+The API cannot be used without an API key. Set `DATACONTRACT_CLI_API_KEY` to a secret value (such as a random UUID) before starting the server:
 
 ```bash
 export DATACONTRACT_CLI_API_KEY=<your-secret-key-such-as-a-random-uuid>
 ```
 
-:::warning
-Securing the API is highly recommended. Data contract tests may otherwise be subject to SQL injection or leak sensitive information.
-:::
+Every endpoint requires the header `x-api-key` with this key, and answers `401` when it is missing and `403` when it is wrong. Only the Swagger UI and the OpenAPI document are served without a key.
+
+Without the variable, `datacontract api` exits with an error. If you start the app with another server, such as `uvicorn datacontract.api:app`, every endpoint answers `503` until the variable is set.
 
 ## Posted contracts are untrusted
 
-A data contract carries SQL and names the hosts to connect to, so a contract that arrives over HTTP is treated as untrusted input, whether or not the API key is set:
+A data contract carries SQL and names the hosts to connect to, so a contract that arrives over HTTP is treated as untrusted input, even when the caller has the API key:
 
-- a `quality.type: sql` rule must be a **read-only query** — DDL, DML, `COPY`, `ATTACH` and the like are reported as a failed check instead of being executed;
-- a credential held in the server's environment is **never sent to a host the contract names** (see [Configuration](./configuration.md)), nor to one a request header names, such as `datacontract-snowflake-host`;
+- a `quality.type: sql` rule must be a **read-only query** — DDL, DML, `COPY`, `ATTACH` and the like are reported as a failed check instead of being executed; a row filter sent with the request must be read-only as well;
+- a credential held in the server's environment is **never sent to a host the contract names** (see [Configuration](./configuration.md)), nor to one a request header names, such as `datacontract-snowflake-host` or `datacontract-kafka-schema-registry-url`. For `hana`, `kafka` and `api` servers nothing pins the host, so send their credentials as request headers;
+- the same holds for the **server's own login**: an Azure CLI or Windows login on SQL Server and the AWS identity on Redshift are used only for the host set on the server (`DATACONTRACT_SQLSERVER_HOST`, `DATACONTRACT_REDSHIFT_HOST`), and a header can neither select them nor choose the Redshift user they log in as;
 - options that name a **file on the server's disk** or the **server's own identity**, such as `datacontract-snowflake-private-key-file` or `datacontract-snowflake-workload-identity-provider`, are refused as headers; send the key itself instead of its path (e.g. `datacontract-snowflake-private-key`);
+- an `iceberg` server is tested only in the **catalog the operator sets in `DATACONTRACT_ICEBERG_CATALOG_URL`** on the server: the `catalogUrl` of the contract is not used, and headers that set the catalog's URL, type, properties or S3 endpoint are refused;
+- a SQL Server `driver` from the contract or a header must be a Microsoft `ODBC Driver <version> for SQL Server`;
 - a `publish_url` may only point at the **Entropy Data platform or the host set via `ENTROPY_DATA_HOST`** on the server — per-request `entropy-data-host` headers do not widen this, and other hosts are refused;
 - `authoritativeDefinitions` are **only resolved against the Entropy Data platform or the host set via `ENTROPY_DATA_HOST`** on the server — per-request `entropy-data-host` headers do not widen this; a URL on any other host, or a reference to a local file, is refused, and a failed lookup reports only the URL, never what the host answered. An API key goes only to the host it belongs to — the server's `ENTROPY_DATA_API_KEY` to exactly `ENTROPY_DATA_HOST`, an `entropy-data-api-key` sent to `/test` to that request's `entropy-data-host`, with all Entropy Data domains counting as one host;
 - `servers[].type: local` is **refused**, so a caller cannot read the files of the machine running the API;
-- an `api` server's requests **may not reach a private network address**, so a caller cannot read or write services in the server's own network; proxies and CA bundles from the environment (`HTTPS_PROXY`, `REQUESTS_CA_BUNDLE`) are not used for them;
+- an `api` server's requests, and the download of the `schema` URL of `POST /lint`, **may not reach a private network address**, so a caller cannot read or write services in the server's own network; proxies and CA bundles from the environment (`HTTPS_PROXY`, `REQUESTS_CA_BUNDLE`) are not used for them. A `schema` on the host set via `ENTROPY_DATA_HOST` on the server is always read;
+- the `endpointUrl` of an `s3` server must be **Amazon S3 or Google Cloud Storage**, as any other endpoint may lead into the server's own network;
+- a Data Contract Specification `$ref` to a **local file** is refused;
 - a `${VAR}` reference in the contract resolves **only from the variables the operator allow-listed**, so a posted contract cannot read the server's environment;
-- for a file-based server type (`s3`, `gcs`, `azure`), the DuckDB connection is **confined to the data locations the contract declares**.
+- for a file-based server type (`s3`, `gcs`, `azure`), the `location` must be a **URL of that storage** (for `azure`, on a Microsoft host; for `s3` and `gcs`, without `?` or `#`), also with each schema name filled in for `{model}`, and the DuckDB connection is **confined to the data locations the contract declares**;
+- for `iceberg`, `kafka` and `mysql`, the DuckDB connection **cannot read files or reach other hosts** once the data is loaded or attached.
 
 If the deployment serves its own files on purpose — the data mounted next to the API in the same container, say — allow it explicitly:
 
@@ -167,7 +180,7 @@ Likewise, a posted contract resolves no `${VAR}` references at all until you nam
 export DATACONTRACT_CLI_API_CONTRACT_VARIABLES='TABLE_*,CUTOFF_DATE'
 ```
 
-If the APIs to test live in the server's own network, allow private network addresses for `api` servers:
+If the APIs to test live in the server's own network, or the `s3` servers use another S3-compatible storage such as MinIO, allow private network addresses:
 
 ```bash
 export DATACONTRACT_CLI_API_ALLOW_PRIVATE_NETWORK=true
