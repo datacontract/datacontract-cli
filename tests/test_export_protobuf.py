@@ -1,6 +1,17 @@
+import json
+import re
+
 import pytest
 import yaml
-from open_data_contract_standard.model import OpenDataContractStandard
+from open_data_contract_standard.model import (
+    CustomProperty,
+    EnumValue,
+    OpenDataContractStandard,
+    SchemaObject,
+    SchemaProperty,
+)
+from proto_schema_parser import ast
+from proto_schema_parser.parser import Parser
 from typer.testing import CliRunner
 
 from datacontract.cli import app
@@ -192,14 +203,15 @@ schema:
     assert "enum Size {\n  S = 0;\n  M = 2;\n}" in result
 
 
-def test_to_protobuf_invalid_package_name():
-    odcs_yaml = """
+@pytest.mark.parametrize("package", ["123 not a package!", "com.example\n"])
+def test_to_protobuf_invalid_package_name(package):
+    odcs_yaml = f"""
 kind: DataContract
 apiVersion: v3.1.0
 id: test_protobuf
 customProperties:
   - property: protoPackageName
-    value: "123 not a package!"
+    value: {json.dumps(package)}
 schema:
   - name: Product
     properties:
@@ -289,3 +301,127 @@ schema:
 
     with pytest.raises(DataContractException):
         to_protobuf(data_contract)
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r", "\r\n", "\0"])
+def test_a_description_cannot_end_its_comment(line_break):
+    description = f"Orders table{line_break}message DCLI_BENIGN_MARKER_MESSAGE {{ string injected = 1; }}"
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        schema=[
+            SchemaObject(
+                name="orders",
+                description=description,
+                properties=[
+                    SchemaProperty(name="order_id", logicalType="string", description=description),
+                    SchemaProperty(
+                        name="customer",
+                        logicalType="object",
+                        description=description,
+                        properties=[SchemaProperty(name="id", logicalType="string", description=description)],
+                    ),
+                ],
+            )
+        ],
+    )
+
+    result = to_protobuf(contract)
+
+    # protoc ends a line comment at a line feed or NUL, other parsers at a carriage return too
+    for line in re.split(r"[\n\r\0]", result):
+        assert "DCLI_BENIGN_MARKER_MESSAGE" not in line or line.lstrip().startswith("// ")
+    [orders] = [e for e in Parser().parse(result).file_elements if isinstance(e, ast.Message)]
+    elements = [e for e in orders.elements if not isinstance(e, ast.Comment)]
+    assert [(type(e), e.name) for e in elements] == [
+        (ast.Message, "Customer"),
+        (ast.Field, "order_id"),
+        (ast.Field, "customer"),
+    ]
+    assert [(type(e), e.name) for e in elements[0].elements if not isinstance(e, ast.Comment)] == [(ast.Field, "id")]
+
+
+@pytest.mark.parametrize("name", ["x; message DCLI_BENIGN_MARKER_MESSAGE {", "x\n}", "order-id", "größe"])
+def test_a_name_that_is_not_an_identifier_is_refused(name):
+    enum = SchemaProperty(
+        name="status",
+        logicalType="string",
+        customProperties=[
+            CustomProperty(property="enum_name", value=name),
+            CustomProperty(property="enumValues", value={"A": 0}),
+        ],
+    )
+
+    for properties, subject in (
+        (None, f"The name of schema {name!r}"),
+        ([SchemaProperty(name=name, logicalType="string")], f"The name of property {name!r} of schema 'orders'"),
+        (
+            [
+                SchemaProperty(
+                    name="o", logicalType="object", properties=[SchemaProperty(name=name, logicalType="string")]
+                )
+            ],
+            f"The name of property {name!r} of property 'o' of schema 'orders'",
+        ),
+        (
+            [
+                SchemaProperty(
+                    name=name, logicalType="object", properties=[SchemaProperty(name="a", logicalType="string")]
+                )
+            ],
+            f"The name of property {name!r} of schema 'orders'",
+        ),
+        (
+            [
+                SchemaProperty(
+                    name="items",
+                    logicalType="array",
+                    items=SchemaProperty(name=name, logicalType="object", properties=[SchemaProperty(name="a")]),
+                )
+            ],
+            f"The items name {name!r} of property 'items' of schema 'orders'",
+        ),
+        ([enum], f"The enum_name {name!r} of property 'status' of schema 'orders'"),
+        (
+            [SchemaProperty(name="o", logicalType="object", properties=[enum])],
+            f"The enum_name {name!r} of property 'status' of property 'o' of schema 'orders'",
+        ),
+    ):
+        schema = SchemaObject(name=name if properties is None else "orders", properties=properties)
+        contract = OpenDataContractStandard(apiVersion="v3.1.0", kind="DataContract", schema=[schema])
+
+        with pytest.raises(
+            DataContractException, match=re.escape(f"{subject} cannot be written as a Protobuf identifier.")
+        ):
+            to_protobuf(contract)
+
+
+def test_enum_values_are_written_as_identifiers():
+    values = ["in progress", "credit-card", "1", "x; message DCLI_BENIGN_MARKER_MESSAGE {"]
+    status = SchemaProperty(name="status", logicalType="string", enum=[EnumValue(value=v) for v in values])
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0", kind="DataContract", schema=[SchemaObject(name="orders", properties=[status])]
+    )
+
+    result = to_protobuf(contract)
+
+    assert (
+        "enum Status {\n  IN_PROGRESS = 0;\n  CREDIT_CARD = 1;\n  _1 = 2;\n  X__MESSAGE_DCLI_BENIGN_MARKER_MESSAGE__ = 3;\n}"
+        in result
+    )
+
+
+@pytest.mark.parametrize("number", ["0; message DCLI_BENIGN_MARKER_MESSAGE {}", "1.5", True])
+def test_an_enum_number_that_is_not_an_integer_is_refused(number):
+    status = SchemaProperty(
+        name="status",
+        logicalType="string",
+        customProperties=[CustomProperty(property="enumValues", value={"A": number})],
+    )
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0", kind="DataContract", schema=[SchemaObject(name="orders", properties=[status])]
+    )
+
+    reason = f"The number {number!r} of the enum value 'A' of property 'status' of schema 'orders' cannot be written"
+    with pytest.raises(DataContractException, match=re.escape(f"{reason} as a Protobuf enum number.")):
+        to_protobuf(contract)

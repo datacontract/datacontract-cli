@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- `datacontract export dbt-models` and `dbt-sources` write contract text so that dbt does not run it as template code
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` write a value that looks like a call of `env_var`, `ref`, `var`, `source` or `doc` so that dbt does not run it in a test
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` escape the values of an `enum` custom property written as a JSON string for dbt's template step
+- `datacontract dbt sync` refuses a list or a mapping as a value it writes into a test's SQL, and writes length bounds as literals
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` write the target of a relationship test as data, so a table or column name cannot run in dbt
+- `datacontract dbt sync` escapes backslashes in test values and patterns for every dbt target that reads them as escapes, and refuses them for unknown targets
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` escape allowed values and patterns for the SQL strings dbt tests write them into, and `export dbt-models` accepts only numbers as bounds
+- `datacontract export dbt-models` and `dbt-sources` quote column names that dbt would otherwise write into a test's SQL as they are, as `dbt sync` does
+- `datacontract export dbt-sources` refuses a `'` or `\` in the contract id and schema names
+- `datacontract export excel` writes contract text that starts with `=`, such as a description, as text instead of a formula that runs when the workbook is opened
+- `datacontract export sql` escapes backslashes in Databricks comments, and `export sql` and `sql-query` in BigQuery and ClickHouse names
+- `datacontract export sql` refuses a `physicalType` with a comma outside of brackets
+- `datacontract export protobuf` writes every line of a description as a comment, refuses names that are not Protobuf identifiers and enum numbers that are not integers, and writes enum values as identifiers
+- `datacontract export avro-idl` keeps `*/` in a description from ending its comment, refuses record and field names that are not identifiers (a record name may include a namespace), and keeps only the words and dashes of the contract name in the protocol name
 - `datacontract test` ignores a class that the Iceberg catalog names for pyiceberg to import, such as in `py-io-impl` or `auth`, unless the configuration names it
 - `datacontract api` validates the JSON data of a posted contract without generating code from the contract
 - A Data Contract Specification contract read from a URL no longer reads local files through a `$ref`

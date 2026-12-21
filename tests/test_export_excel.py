@@ -335,6 +335,80 @@ support:
     assert [c.value for c in workbook["Custom Properties"][5]][:4] == ["Schema", "orders", "a", 1]
 
 
+def test_text_that_looks_like_a_formula_stays_text(tmp_path):
+    """Contract text is written as text, never as a formula or error the spreadsheet would evaluate on opening"""
+    texts = [
+        '=HYPERLINK("http://127.0.0.1:9/DCLI_BENIGN_MARKER","DCLI_BENIGN_MARKER")',
+        "#N/A",
+        "@SUM(1+1)",
+        "=1+1",
+        '=CONCAT("DCLI_BENIGN","_MARKER")',
+        "-1+1",
+        "=SUM(1,1)",
+        "+1+1",
+        "=2+2",
+        "=3+3",
+    ]
+    odcs = _contract(f"""
+description:
+  purpose: '{texts[0]}'
+  limitations: '{texts[1]}'
+  usage: '{texts[2]}'
+schema:
+- name: orders
+  physicalType: table
+  description: '{texts[3]}'
+  properties:
+  - name: id
+    description: '{texts[4]}'
+    transformLogic: '{texts[5]}'
+    customProperties:
+    - property: a
+      value: 1
+    - property: b
+      value: 2
+    - property: c
+      value: 3
+    - property: '{texts[6]}'
+      value: 4
+support:
+- channel: slack
+  description: '{texts[7]}'
+  customProperties:
+  - property: '{texts[8]}'
+    value: 1
+servers:
+- server: prod
+  type: postgresql
+  host: db
+  customProperties:
+  - property: '{texts[9]}'
+    value: 1
+""")
+    path = tmp_path / "export.xlsx"
+    path.write_bytes(export_to_excel_bytes(odcs))
+
+    workbook = openpyxl.load_workbook(path)
+    cells = [cell for sheet in workbook for row in sheet.iter_rows() for cell in row if cell.value in texts]
+    assert sorted(cell.value for cell in cells) == sorted(texts)
+    assert [(cell.value, cell.data_type) for cell in cells if cell.data_type != "s"] == []
+    template = excel_exporter.create_workbook_from_bundled_template(odcs.apiVersion)
+    assert [
+        (sheet.title, cell.coordinate, cell.value)
+        for sheet in workbook
+        for row in sheet.iter_rows()
+        for cell in row
+        if cell.data_type == "f"
+    ] == [
+        (sheet.title, cell.coordinate, cell.value)
+        for sheet in template
+        for row in sheet.iter_rows()
+        for cell in row
+        if cell.data_type == "f"
+    ]
+    assert import_excel_as_odcs(str(path)).to_yaml() == odcs.to_yaml()
+
+
 def test_export_warns_about_quality_rules_with_several_operators(caplog):
     odcs = OpenDataContractStandard(
         apiVersion="v3.2.0",
