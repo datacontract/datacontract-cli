@@ -1,0 +1,5 @@
+rules:
+  ref-version-mismatch:
+    ignore:
+      # The pinned commit is the v1 tag; zizmor reads the comment as the v1 branch, which has moved on.
+      - azure-static-web-apps-docs.yml:82
