@@ -17,6 +17,8 @@ updates:
       time: "10:00"
     labels:
       - "dependencies"
+    cooldown:
+      default-days: 7
 
   # The hooks in .pre-commit-config.yaml. Their rev is pinned separately from
   # the `ruff==` pin in pyproject.toml, so without this the hook drifts behind
@@ -28,6 +30,8 @@ updates:
       time: "10:00"
     labels:
       - "dependencies"
+    cooldown:
+      default-days: 7
 
   # The actions used by the workflows in .github/workflows.
   - package-ecosystem: "github-actions"
@@ -42,6 +46,8 @@ updates:
       github-actions:
         patterns:
           - "*"
+    cooldown:
+      default-days: 7
 
   # The Docusaurus documentation site. Without this, the docs dependencies only
   # ever get the security updates Dependabot opens on its own, never version
@@ -61,3 +67,5 @@ updates:
       npm:
         patterns:
           - "*"
+    cooldown:
+      default-days: 7

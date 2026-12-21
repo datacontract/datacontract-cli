@@ -15,8 +15,8 @@ name: Dependabot auto-merge
 # workflow is the gate.
 
 on:
-  workflow_run:
-    workflows: ["CI", "CodeQL", "Docs"]
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: ["CI", "CodeQL", "Docs", "Security checks"]
     types: [completed]
 
 permissions:
