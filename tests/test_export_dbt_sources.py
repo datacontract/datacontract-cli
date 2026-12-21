@@ -257,3 +257,20 @@ sources:
 """
 
     assert yaml.safe_load(to_dbt_sources_yaml(odcs)) == yaml.safe_load(expected_dbt_model)
+
+
+def test_to_dbt_sources_composite_primary_key_quotes_names():
+    odcs = _contract(
+        SchemaProperty(name="order id", logicalType="string", primaryKey=True, primaryKeyPosition=1),
+        SchemaProperty(name="line_no", logicalType="integer", primaryKey=True, primaryKeyPosition=2),
+    )
+
+    table = yaml.safe_load(to_dbt_sources_yaml(odcs))["sources"][0]["tables"][0]
+
+    assert table["data_tests"] == [
+        {
+            "dbt_utils.unique_combination_of_columns": {
+                "arguments": {"combination_of_columns": ["{{ adapter.quote('order id') }}", "line_no"]}
+            }
+        }
+    ]
