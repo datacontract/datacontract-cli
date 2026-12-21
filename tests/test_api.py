@@ -1018,11 +1018,12 @@ def test_test_endpoint_reads_the_iceberg_catalog_of_the_operator(monkeypatch):
     monkeypatch.setenv("DATACONTRACT_ICEBERG_CATALOG_URL", "https://catalog.internal")
     opened = []
 
-    def load_catalog(name, **properties):
-        opened.append(properties["uri"])
-        raise RuntimeError("no catalog in this test")
+    class RestCatalog:
+        def __new__(cls, name, **properties):
+            opened.append(properties["uri"])
+            raise RuntimeError("no catalog in this test")
 
-    monkeypatch.setattr("pyiceberg.catalog.load_catalog", load_catalog)
+    monkeypatch.setattr("pyiceberg.catalog.rest.RestCatalog", RestCatalog)
 
     response = client.post("/test", content=_ICEBERG_CONTRACT, headers={"Content-Type": "application/yaml"})
 

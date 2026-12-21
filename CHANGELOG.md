@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- `datacontract test` ignores a class that the Iceberg catalog names for pyiceberg to import, such as in `py-io-impl` or `auth`, unless the configuration names it
 - `datacontract api` validates the JSON data of a posted contract without generating code from the contract
 - A Data Contract Specification contract read from a URL no longer reads local files through a `$ref`
 - The Entropy Data API key is no longer sent to a plain `http` URL unless `ENTROPY_DATA_HOST` is one
