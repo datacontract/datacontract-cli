@@ -31,19 +31,9 @@ jobs:
           if [[ "$TAG" != "v$PROJECT_VERSION" ]]; then exit 1; fi
       - name: Check tag version > pypi version
         uses: maybe-hello-world/pyproject-check-version@cb964e82b3c8a0b1cedb117da63e1761c46600b8 # v4
-        id: versioncheck
         with:
           pyproject-path: "./pyproject.toml"
           test-regex: "[0-9]+.[0-9]+.[0-9]+-.+"
-      - name: check output
-        run: |
-          echo "Output: $LOCAL_VERSION_IS_HIGHER"  # 'true' or 'false
-          echo "Local version: $LOCAL_VERSION"     # e.g., 0.1.1
-          echo "Public version: $PUBLIC_VERSION"   # e.g., 0.1.0
-        env:
-          LOCAL_VERSION_IS_HIGHER: ${{ steps.versioncheck.outputs.local_version_is_higher }}
-          LOCAL_VERSION: ${{ steps.versioncheck.outputs.local_version }}
-          PUBLIC_VERSION: ${{ steps.versioncheck.outputs.public_version }}
 
   build:
     runs-on: ubuntu-24.04
