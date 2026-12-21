@@ -682,6 +682,8 @@ def _keyed(*names):
             set(),
             id="same-date-bound",
         ),
+        pytest.param(_contract(_keyed()), _contract(_keyed("a", "b")), {Direction.TIGHTENS}, id="composite-key-added"),
+        pytest.param(_contract(_keyed("a", "b")), _contract(_keyed()), {Direction.LOOSENS}, id="composite-key-removed"),
         pytest.param(_contract(), _contract(_quality(mustBe=5, severity="warning")), set(), id="warning-rule"),
         pytest.param(
             _contract(_quality(mustBeLessThan=10, severity="warning")),
