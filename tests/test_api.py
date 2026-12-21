@@ -7,6 +7,7 @@ import responses
 from fastapi.testclient import TestClient
 
 from datacontract.api import ALLOW_LOCAL_FILES_ENV, ALLOW_PRIVATE_NETWORK_ENV, API_KEY_ENV, app
+from datacontract.imports import dcs_importer
 from datacontract.lint.resolve import clear_definition_cache
 from datacontract.model.exceptions import DataContractException
 from tests.dcs_deprecation import DCS_DEPRECATION
@@ -399,6 +400,18 @@ def test_lint_sends_the_environment_api_key_only_to_the_environment_host(clean_p
 
     assert response.status_code == 200
     assert "x-api-key" not in responses.calls[0].request.headers
+
+
+@responses.activate
+def test_lint_does_not_send_the_environment_api_key_over_plain_http(clean_platform_env):
+    clean_platform_env.setenv("ENTROPY_DATA_HOST", "https://entropy.example.com")
+    clean_platform_env.setenv("ENTROPY_DATA_API_KEY", "server-key")
+    definition_url = "http://entropy.example.com/api/definitions/c"
+    responses.add(responses.GET, definition_url, json={"name": "c"}, status=200)
+
+    client.post(url="/lint", json=_contract_referencing(definition_url))
+
+    assert [call for call in responses.calls if "x-api-key" in call.request.headers] == []
 
 
 @responses.activate
@@ -1075,6 +1088,28 @@ def test_test_endpoint_blocks_credential_exfiltration(monkeypatch):
     assert "DATACONTRACT_POSTGRES_HOST" in response.json()["detail"]
 
 
+def test_test_endpoint_does_not_add_a_host_to_the_pinned_exasol_host(monkeypatch):
+    """The fingerprint becomes a suffix of the host, and pyexasol reads a comma there as another host."""
+    for name in ("DATACONTRACT_EXASOL_PORT", "DATACONTRACT_EXASOL_SCHEMA", "DATACONTRACT_EXASOL_VALIDATE_CERTIFICATE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DATACONTRACT_EXASOL_USERNAME", "sys")
+    monkeypatch.setenv("DATACONTRACT_EXASOL_PASSWORD", "prod-secret")
+    monkeypatch.setenv("DATACONTRACT_EXASOL_HOST", "exasol.internal")
+    monkeypatch.delenv("DATACONTRACT_EXASOL_FINGERPRINT", raising=False)
+
+    with patch("ibis.exasol.connect") as connect:
+        client.post(
+            "/test?server=production",
+            content=_POSTGRES_CONTRACT.replace("type: postgres", "type: exasol"),
+            headers={
+                "Content-Type": "application/yaml",
+                "datacontract-exasol-fingerprint": "0" * 64 + ",attacker.example",
+            },
+        )
+
+    assert [call for call in connect.call_args_list if "attacker.example" in str(call.kwargs.get("host"))] == []
+
+
 def test_edit_server_is_not_guarded(tmp_path):
     """The edit server serves a local file the user owns, so it does not mark
     contracts untrusted and the guard does not apply."""
@@ -1609,3 +1644,24 @@ def test_a_posted_dcs_contract_cannot_reference_a_file(tmp_path, endpoint, place
 
     assert "server-secret" not in response.text
     assert "local file" in response.text
+
+
+def test_the_checks_before_a_test_do_not_open_a_file_a_posted_dcs_contract_references(tmp_path, monkeypatch):
+    """They parse the contract too, and opening the file alone can block the request, for a FIFO."""
+    opened = []
+    monkeypatch.setattr(dcs_importer, "_resolve_file_ref", opened.append)
+    secret = tmp_path / "application.yaml"
+    secret.write_text("database:\n  description: server-secret\n  type: string\n")
+    contract = {
+        "dataContractSpecification": "1.1.0",
+        "id": "x",
+        "info": {"title": "x", "version": "1.0.0"},
+        "servers": {"production": {"type": "postgres", "host": "localhost", "port": 1, "database": "x", "schema": "x"}},
+        "models": {"orders": {"type": "table", "fields": {"id": {"$ref": f"file://{secret}#/database"}}}},
+    }
+
+    response = client.post("/test", content=json.dumps(contract), headers={"Content-Type": "application/yaml"})
+
+    assert opened == []
+    assert response.status_code == 422
+    assert "local file" in response.json()["detail"]

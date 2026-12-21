@@ -8,9 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- `datacontract api` validates the JSON data of a posted contract without generating code from the contract
+- A Data Contract Specification contract read from a URL no longer reads local files through a `$ref`
+- The Entropy Data API key is no longer sent to a plain `http` URL unless `ENTROPY_DATA_HOST` is one
 - `datacontract export sql` refuses a `physicalType` with a line break or anything else that is not part of a type (#1952)
 - Names with a line break or another control character are refused by `datacontract export sql` and `sql-query`, and in Databricks, BigQuery and ClickHouse struct types (#1952)
 - Errors that offer `--debug` for the full traceback are printed to stderr instead of stdout (#1952)
+- `datacontract api`:
+  - applies its checks for untrusted contracts to the first server when a contract lists several and the request names none
+  - refuses a `datacontract-exasol-fingerprint` that is not a hexadecimal fingerprint, as does `datacontract test`
+  - checks the `location` of `s3`, `gcs` and `azure` servers with each schema name filled in, and refuses a `?` or `#` in an `s3` or `gcs` location
+  - refuses an `@` in an `azure` location other than after a container name, and takes the storage account only from a host of Azure storage, as either sent its Azure login to another host
+  - removes the AWS keys of the server's environment from DuckDB's settings before quality rules run
+  - gives each test a DuckDB temporary directory of its own, instead of the `.tmp` shared by all requests
+  - refuses the `datacontract-iceberg-s3-endpoint` header, which redirected where the operator's catalog reads table metadata
+  - reads a posted contract for its checks the way the test does, so a `$ref` to a local file is not opened, and refuses a contract those checks cannot read
+- Quality rule queries with `TRANSFORM … USING`, with a block comment that contains `/*`, with a comment that ends in a backslash on Spark, Databricks and Hive, or that the parser of the server's dialect fails on are refused
+- Quality rule queries on DuckDB that read its settings or load the AWS login (`current_setting`, `duckdb_settings`, `load_aws_credentials`) are refused
 
 ### Fixed
 - `datacontract breaking` grades changes to a freshness service level on a field inside a struct, such as `orders.audit.updated_at`, like one on a top-level column, instead of reporting them as info

@@ -1,6 +1,8 @@
+import base64
 import tempfile
 
 import pytest
+import responses
 import yaml
 from open_data_contract_standard.model import OpenDataContractStandard, Team
 
@@ -403,3 +405,25 @@ def test_lint_reports_duplicate_keys_as_a_failed_check() -> None:
     run = DataContract(data_contract_str="apiVersion: v3.0.2\napiVersion: v3.2.0\n").lint()
     assert not run.has_passed()
     assert any("duplicate key" in (check.reason or "") for check in run.checks)
+
+
+@pytest.mark.parametrize("binary", [False, True])
+@responses.activate
+def test_a_dcs_contract_read_from_a_url_does_not_read_a_local_file(tmp_path, binary):
+    """YAML reads a `!!binary` value as bytes, which the DCS importer takes as text all the same."""
+    secret = tmp_path / "secret.yaml"
+    secret.write_text("description: local-secret\n")
+    ref = f"file://{secret}"
+    if binary:
+        ref = f"!!binary {base64.b64encode(ref.encode()).decode()}"
+    contract = {
+        "dataContractSpecification": "1.2.1",
+        "id": "remote-dcs",
+        "info": {"title": "remote dcs", "version": "1.0.0"},
+        "models": {"orders": {"type": "table", "fields": {"order_id": {"$ref": "REF"}}}},
+    }
+    url = "https://contracts.example.com/datacontract.yaml"
+    responses.add(responses.GET, url, body=yaml.safe_dump(contract).replace("REF", ref))
+
+    with pytest.raises(DataContractException, match="local file"):
+        resolve_data_contract(data_contract_location=url)

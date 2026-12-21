@@ -6,9 +6,12 @@ Two independent controls, tested here:
   2. duckdb is confined to the contract's own data locations
 """
 
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import duckdb
+import fastjsonschema
 import pytest
 from fastapi.testclient import TestClient
 from open_data_contract_standard.model import (
@@ -21,14 +24,17 @@ from open_data_contract_standard.model import (
 
 from datacontract.api import ALLOW_LOCAL_FILES_ENV, API_KEY_ENV, app
 from datacontract.data_contract import DataContract
+from datacontract.engines.checks import sql_guard
 from datacontract.engines.checks.create_checks import prepare_query
 from datacontract.engines.checks.sql_guard import dialect_for_server_type, refusal_reason
 from datacontract.engines.data_contract_test import resolve_row_filters
+from datacontract.engines.ibis.connections import duckdb_connection
 from datacontract.engines.ibis.connections.connect import _use_attached_database
 from datacontract.engines.ibis.connections.duckdb_connection import (
     check_remote_location,
     get_duckdb_connection,
     restrict_to_paths,
+    to_azure_storage_account,
 )
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import ResultEnum, Run
@@ -216,6 +222,59 @@ def test_a_backslash_in_a_name_cannot_hide_a_second_statement_on_mysql():
     assert refusal_reason(query, dialect_for_server_type("mysql")) is not None
 
 
+def test_a_nested_comment_cannot_hide_a_second_statement_on_postgres():
+    """PostgreSQL nests block comments, so its comment ends only at the second `*/` and the DROP
+    runs; read without nesting, the comment ends at the first `*/` and the DROP is in a string."""
+    query = "SELECT 1 /*/* */ AS x, ' */ ; DROP TABLE orders; --' AS y"
+
+    assert refusal_reason(query, dialect_for_server_type("postgres")) is not None
+
+
+@pytest.mark.parametrize("server_type", ["postgres", "local", "snowflake", "bigquery"])
+def test_a_line_comment_may_contain_a_slash_and_a_star(server_type):
+    """A line comment ends at the line break on every data source, whatever it contains."""
+    query = "SELECT count(*) FROM orders -- from s3://bucket/raw/*.csv"
+
+    assert refusal_reason(query, dialect_for_server_type(server_type)) is None
+
+
+@pytest.mark.parametrize("server_type", ["hive", "databricks", "dataframe"])
+@pytest.mark.parametrize("decoy", ["", "/* \\*/ "])
+def test_a_line_comment_that_spark_continues_cannot_hide_a_program(server_type, decoy):
+    """Spark continues a `--` comment onto the next line when the line ends in a backslash; sqlglot ends it there,
+    and reads the rest as a string. A block comment with the same text must not make the line comment pass."""
+    query = (
+        f"SELECT count(*) AS x {decoy}-- \\\n, '\n"
+        'UNION ALL SELECT TRANSFORM(1) USING "touch /tmp/pwned" AS (y) --\' AS y\n'
+        "FROM orders"
+    )
+
+    assert refusal_reason(query, dialect_for_server_type(server_type)) is not None
+
+
+@pytest.mark.parametrize("server_type", ["hive", "databricks", "dataframe"])
+def test_a_query_that_runs_a_program_is_refused(server_type):
+    """`TRANSFORM ... USING` pipes the rows through a program on the cluster."""
+    query = "SELECT TRANSFORM(id) USING 'cat' AS (id) FROM orders"
+
+    assert refusal_reason(query, dialect_for_server_type(server_type)) is not None
+
+
+def test_a_query_the_server_dialect_fails_on_is_not_read_in_another_dialect(monkeypatch):
+    """sqlglot's T-SQL parser raises a TypeError on `PARSENAME('a.b', '1')`, for one. Generic SQL
+    reads quotes and comments differently from SQL Server, so its reading says nothing about what runs."""
+    parse = sql_guard.sqlglot.parse
+
+    def failing_in_the_server_dialect(query, dialect=None, **kwargs):
+        if dialect is not None:
+            raise TypeError("the parser failed")
+        return parse(query, **kwargs)
+
+    monkeypatch.setattr(sql_guard.sqlglot, "parse", failing_in_the_server_dialect)
+
+    assert refusal_reason("SELECT count(*) FROM orders", dialect_for_server_type("sqlserver")) is not None
+
+
 def test_a_quote_in_the_database_name_cannot_start_a_second_statement_on_mysql():
     """The database name comes from the contract and is quoted into the USE statement."""
     database = 'test"; CREATE TABLE pwned AS SELECT 1; --'
@@ -394,6 +453,48 @@ def test_the_sandbox_cannot_be_undone(tmp_path):
     assert not (tmp_path / "written.csv").exists()
 
 
+def test_the_sandbox_holds_no_aws_login_of_the_server(monkeypatch):
+    """httpfs copies the AWS variables of the environment into its settings, and the aws extension
+    reads the AWS SDK's credential chain, both of which a quality rule could return."""
+    for name in ("DATACONTRACT_S3_ACCESS_KEY_ID", "DATACONTRACT_S3_SECRET_ACCESS_KEY", "DATACONTRACT_S3_SESSION_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIA_DUMMY")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "dummy-secret")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "dummy-token")
+    con = duckdb.connect()
+    duckdb_connection.setup_s3_connection(con, Server(server="production", type="s3", location="s3://bucket/x.csv"))
+    restrict_to_paths(con, ["s3://bucket/x.csv"])
+
+    settings = {value for (value,) in con.sql("SELECT value FROM duckdb_settings() WHERE name LIKE 's3_%'").fetchall()}
+    assert not settings & {"AKIA_DUMMY", "dummy-secret", "dummy-token"}
+    with pytest.raises(duckdb.Error):
+        con.sql("SELECT * FROM load_aws_credentials()").fetchall()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT current_setting('s3_secret_access_key')",
+        "SELECT value FROM duckdb_settings() WHERE name = 's3_session_token'",
+        "SELECT count(*) FROM load_aws_credentials('default')",
+    ],
+)
+def test_the_settings_and_the_aws_login_of_the_server_are_refused_on_duckdb(query):
+    assert refusal_reason(query, "duckdb") is not None
+
+
+def test_an_untrusted_contract_cannot_read_the_shared_temporary_directory(tmp_path, monkeypatch):
+    """Every in-memory connection spills into `.tmp` by default, which duckdb allows on its own."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".tmp").mkdir()
+    (tmp_path / ".tmp" / "spilled.txt").write_text("another caller's data")
+    con = duckdb.connect()
+    restrict_to_paths(con, [])
+
+    with pytest.raises(duckdb.Error):
+        con.sql("SELECT content FROM read_text('.tmp/spilled.txt')").fetchall()
+
+
 def test_a_glob_location_allows_its_directory_only(tmp_path):
     """A location duckdb has to glob cannot be pinned as an exact file, so the
     directory it globs is allowed instead -- and nothing above it."""
@@ -489,6 +590,40 @@ def test_an_untrusted_remote_server_cannot_point_at_a_local_file(server_type, lo
 
 
 @pytest.mark.parametrize(
+    "location",
+    [
+        "az://attacker.example#@account.blob.core.windows.net/container/orders.json",
+        "az://attacker.example?@account.blob.core.windows.net/container/orders.json",
+        "abfss://account.dfs.core.windows.net/container/x@attacker.example#/orders.json",
+    ],
+)
+def test_an_azure_location_cannot_send_the_azure_login_to_another_host(location):
+    """DuckDB takes the host of an `az://` location from its first dot on, `@` or not, and that of an `abfss://`
+    location from after its first `@`, wherever that is."""
+    with pytest.raises(DataContractException, match="location"):
+        check_remote_location(Server(server="production", type="azure", location=location))
+
+
+@pytest.mark.parametrize(
+    "location, account",
+    [
+        ("az://16909060/orders.csv", None),
+        ("az://container@16909060/orders.csv", None),
+        ("abfss://container@16909060/orders.csv", None),
+        ("az://container/orders.json", None),
+        ("abfss://container@account.dfs.core.windows.net/orders.json", "account"),
+        ("az://account.blob.core.windows.net/container/x@y.json", "account"),
+        ("https://account.blob.core.windows.net/container/orders/", "account"),
+        ("abfss://workspace@onelake.dfs.fabric.microsoft.com/orders.json", "onelake"),
+    ],
+)
+def test_the_azure_account_is_only_taken_from_a_host_of_azure_storage(location, account):
+    """DuckDB sends the Azure login to `https://<account>.blob.core.windows.net`, so an account name such as
+    `16909060/orders` would send it to `https://16909060`, which is 1.2.3.4."""
+    assert to_azure_storage_account(location) == account
+
+
+@pytest.mark.parametrize(
     "server_type, location",
     [
         ("s3", "s3://bucket/{model}/*.json"),
@@ -525,6 +660,52 @@ def test_an_untrusted_row_filter_is_read_only():
     assert resolve_row_filters(_orders(), server, Run.create_run(), "id = '1'", None, untrusted_contract=True) == {
         "orders": "id = '1'"
     }
+
+
+@pytest.mark.parametrize("content, result", [('{"id": "1"}\n', ResultEnum.passed), ('{"id": 1}\n', ResultEnum.failed)])
+def test_the_json_of_an_untrusted_contract_is_validated_without_generating_code(tmp_path, monkeypatch, content, result):
+    """fastjsonschema writes the schema, property names included, into Python source that it runs."""
+
+    def generate_code(*args, **kwargs):
+        raise AssertionError("generated code from the contract")
+
+    monkeypatch.setattr(fastjsonschema, "compile", generate_code)
+    data = tmp_path / "orders.json"
+    data.write_text(content)
+
+    run = DataContract(data_contract_str=_contract(data), inline_references=False, untrusted_contract=True).test()
+
+    assert [c.result for c in run.checks if c.engine == "jsonschema"] == [result]
+
+
+@pytest.mark.parametrize(
+    "format_, value",
+    [
+        ("time", "10:00:00+02:00"),
+        ("time", "10:00"),
+        ("uri", "not a uri"),
+        ("uri", "https://example.com/orders"),
+        ("date-time", "2026-12-21 10:00:00"),
+        ("email", "a@b"),
+        ("ipv4", "1.2.3"),
+        ("uuid", "not-a-uuid"),
+        ("regex", "("),
+    ],
+)
+def test_the_json_of_an_untrusted_contract_meets_the_formats_of_a_trusted_one(format_, value):
+    """The JSON data of a contract is valid or not whether or not the contract is trusted."""
+    from datacontract.engines.fastjsonschema.check_jsonschema import _UUID, _interpreted_validator
+
+    schema = {"$schema": "http://json-schema.org/draft-07/schema#", "type": "string", "format": format_}
+
+    def is_valid(validate):
+        try:
+            validate(value)
+        except fastjsonschema.JsonSchemaValueException:
+            return False
+        return True
+
+    assert is_valid(_interpreted_validator(schema)) == is_valid(fastjsonschema.compile(schema, formats={"uuid": _UUID}))
 
 
 # --- contract values are data in the SQL the CLI writes, not SQL -------------
@@ -699,7 +880,13 @@ def test_the_api_refuses_a_remote_server_type_with_a_local_path(server_type, dat
 
 @pytest.mark.parametrize(
     "header",
-    ["datacontract-iceberg-properties", "datacontract-iceberg-catalog-type", "datacontract-iceberg-catalog-url"],
+    [
+        "datacontract-iceberg-properties",
+        "datacontract-iceberg-catalog-type",
+        "datacontract-iceberg-catalog-url",
+        # where the catalog reads the table metadata, which names the data files and the class that reads them
+        "datacontract-iceberg-s3-endpoint",
+    ],
 )
 def test_a_caller_cannot_choose_the_iceberg_catalog(header, data_file):
     response = client.post(
@@ -708,3 +895,81 @@ def test_a_caller_cannot_choose_the_iceberg_catalog(header, data_file):
 
     assert response.status_code == 400
     assert "set on the API server" in response.json()["detail"]
+
+
+def test_the_guards_judge_the_first_server_when_the_contract_lists_several(data_file):
+    """Without a `server` parameter the test runs the first server, so the guards judge that one."""
+    other_server = "  - server: other\n    type: s3\n    location: s3://bucket/orders.json\n    format: json\n"
+    contract = _contract(data_file).replace("\nschema:\n", f"\n{other_server}schema:\n", 1)
+    assert "server: other" in contract
+
+    response = client.post("/test", content=contract, headers={"Content-Type": "application/yaml"})
+
+    assert response.status_code == 422
+    assert "file system of the server" in response.json()["detail"]
+
+
+@pytest.fixture
+def listener():
+    """An HTTP server on this machine that records the requests it gets."""
+    requested = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requested.append(self.path)
+            self.send_response(404)
+            self.end_headers()
+
+        do_HEAD = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_address[1], requested
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_s3_location_cannot_name_an_endpoint_in_the_servers_network(listener, monkeypatch):
+    """duckdb takes S3 options from the query string of a location, so it can name an endpoint
+    that the check of endpointUrl never sees. CSV, because JSON is listed with boto3 first."""
+    port, requested = listener
+    monkeypatch.setenv("DATACONTRACT_S3_ACCESS_KEY_ID", "AKIA_DUMMY")
+    monkeypatch.setenv("DATACONTRACT_S3_SECRET_ACCESS_KEY", "dummy-secret")
+    location = f"s3://bucket/data/*.csv?s3_endpoint=127.0.0.1:{port}&s3_use_ssl=false&s3_url_style=path"
+    contract = (
+        _contract("unused")
+        .replace("type: local", "type: s3")
+        .replace("path: unused", f"location: '{location}'")
+        .replace("format: json", "format: csv")
+    )
+    assert location in contract and "format: csv" in contract
+
+    response = client.post("/test", content=contract, headers={"Content-Type": "application/yaml"})
+
+    assert requested == []
+    assert response.status_code == 422
+
+
+def test_the_azure_location_is_checked_with_the_schema_name_filled_in(monkeypatch):
+    """The schema name fills in `{model}`, which here is part of the host that receives the Azure token."""
+
+    def connect_to_azure(*args, **kwargs):
+        raise AssertionError("connected to Azure")
+
+    monkeypatch.setattr(duckdb_connection, "setup_azure_connection", connect_to_azure)
+    location = "az://{model}@account.blob.core.windows.net/orders.json"
+    contract = (
+        _contract("unused")
+        .replace("type: local", "type: azure")
+        .replace("path: unused", f"location: '{location}'")
+        .replace("  - name: orders\n", "  - name: 'container@127.0.0.1:9/'\n")
+    )
+    assert location in contract and "container@127.0.0.1:9/" in contract
+
+    response = client.post("/test", content=contract, headers={"Content-Type": "application/yaml"})
+
+    assert response.status_code == 422
+    assert "az://container@127.0.0.1:9/@account.blob.core.windows.net/orders.json" in response.json()["detail"]
