@@ -303,7 +303,7 @@ def resolve_row_filters(
     if untrusted_contract:
         dialect = dialect_for_server_type(get_server_type(server))
         for name, predicate in filters.items():
-            refusal = refusal_reason(f"SELECT * FROM filtered_rows WHERE {predicate}", dialect)
+            refusal = refusal_reason(f"SELECT * FROM filtered_rows WHERE {predicate}", dialect, untrusted_contract=True)
             if refusal:
                 raise DataContractException(
                     type="lint",

@@ -30,6 +30,19 @@ _RUNS_SQL_TEXT = frozenset({"query", "json_execute_serialized_sql", "mysql_query
 # DuckDB functions that return the settings of the server, which can hold its AWS login, or load that login.
 _READS_THE_SERVERS_LOGIN = frozenset({"current_setting", "duckdb_settings", "load_aws_credentials"})
 
+# What a DuckDB query may read its rows from without reading a file: a table by its name, a query, and the functions
+# that make rows of their arguments. Any other function there can be one that reads a file.
+_READS_NO_FILE = (
+    exp.Identifier,
+    exp.Table,
+    exp.Lateral,
+    exp.Query,
+    exp.Subquery,
+    exp.Values,
+    exp.GenerateSeries,
+    exp.Unnest,
+)
+
 # The SQL dialect a quality rule is written in, per ODCS server type. Without it a
 # dialect-specific query is parsed as generic SQL and refused for syntax its own
 # data source accepts -- BigQuery's backticks, Snowflake's SAMPLE, SQL Server's TOP.
@@ -95,8 +108,9 @@ def sqlglot_dialect_by_name(dialect: Optional[str]):
     return dialect
 
 
-def refusal_reason(query: str, dialect: Optional[str] = None) -> Optional[str]:
-    """Why `query` is refused, or None when it is a single read-only statement.
+def refusal_reason(query: str, dialect: Optional[str] = None, untrusted_contract: bool = False) -> Optional[str]:
+    """Why `query` is refused, or None when it is a single read-only statement. A query of an untrusted contract
+    may also only read tables on DuckDB, not files.
 
     Fails closed: a query that does not parse is refused rather than passed
     through, and so is one that holds a second statement -- a trailing
@@ -143,6 +157,15 @@ def refusal_reason(query: str, dialect: Optional[str] = None) -> Optional[str]:
                     f"The query reads the settings or the login of the server with {function.name}, "
                     "so it was not executed."
                 )
+        if untrusted_contract:
+            # DuckDB takes S3 options such as the endpoint from the query string of a URL, also of one a query builds,
+            # so reading a file of the allowed location could send the request, signed with the server's login, to
+            # any host. DuckDB also reads a file that is named as a table, joining the parts of a qualified name.
+            for row_source in statements[0].find_all(exp.Table, exp.Lateral, exp.From, exp.Join):
+                names_a_url = isinstance(row_source, exp.Table) and any("://" in part.name for part in row_source.parts)
+                if isinstance(row_source.this, _READS_NO_FILE) and not names_a_url:
+                    continue
+                return "The query reads files itself instead of the tables of the contract, so it was not executed."
     return None
 
 

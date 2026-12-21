@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - reads a posted contract for its checks the way the test does, so a `$ref` to a local file is not opened, and refuses a contract those checks cannot read
 - Quality rule queries with `TRANSFORM … USING`, with a block comment that contains `/*`, with a comment that ends in a backslash on Spark, Databricks and Hive, or that the parser of the server's dialect fails on are refused
 - Quality rule queries on DuckDB that read its settings or load the AWS login (`current_setting`, `duckdb_settings`, `load_aws_credentials`) are refused
+- `datacontract api` refuses quality rule queries and row filters on DuckDB that read files themselves, with a function such as `read_text` or with a URL named as a table
 
 ### Fixed
 - `datacontract breaking` grades a composite primary key added or removed as a whole as tightening or loosening, not both

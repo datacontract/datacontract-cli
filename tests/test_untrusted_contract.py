@@ -388,10 +388,10 @@ def test_a_quality_rule_that_is_not_a_query_fails_without_running(data_file, tmp
 
 
 def test_an_untrusted_contract_cannot_read_another_file(data_file, secret_file):
-    """`read_text` is a read-only query, so it passes the first control and has
+    """A file named as a table is a read-only query, so it passes the first control and has
     to be stopped by the second one."""
-    query = f"SELECT content FROM read_text('{secret_file}')"
-    assert refusal_reason(query) is None, "the point of this test is a query the first control lets through"
+    query = f"SELECT * FROM '{secret_file.rename(secret_file.with_suffix('.csv'))}'"
+    assert refusal_reason(query, "duckdb", True) is None, "the point is a query the first control lets through"
 
     run = DataContract(
         data_contract_str=_contract(data_file, query),
@@ -483,6 +483,77 @@ def test_the_settings_and_the_aws_login_of_the_server_are_refused_on_duckdb(quer
     assert refusal_reason(query, "duckdb") is not None
 
 
+_ANOTHER_HOST = "?s3_endpoint=internal.example&s3_use_ssl=false&s3_url_style=path"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        f"SELECT content FROM read_text('s3://bucket/orders/x.txt{_ANOTHER_HOST}')",
+        "SELECT content FROM read_text('s3://bucket/orders/x.txt' || chr(63) || 's3_endpoint=internal.example')",
+        f"SELECT count(*) FROM read_csv('s3://bucket/orders/x.csv{_ANOTHER_HOST}')",
+        f"SELECT count(*) FROM 's3://bucket/orders/x.csv{_ANOTHER_HOST}'",
+        "SELECT (SELECT count(*) FROM parquet_scan('s3://bucket/orders/../other/x.parquet'))",
+        "SELECT count(*) FROM glob('s3://bucket/orders/*')",
+        f"SELECT count(*) FROM orders, LATERAL read_text('s3://bucket/orders/x.csv{_ANOTHER_HOST}')",
+        f"SELECT count(*) FROM orders JOIN LATERAL read_csv('s3://bucket/orders/x.csv{_ANOTHER_HOST}') ON true",
+        f"""SELECT count(*) FROM orders, LATERAL "read_text"('s3://bucket/orders/x.csv{_ANOTHER_HOST}')""",
+        f"SELECT count(*) FROM orders, LATERAL system.main.read_text('s3://bucket/orders/x.csv{_ANOTHER_HOST}')",
+        f"SELECT count(*) FROM system.main.read_text('s3://bucket/orders/x.csv{_ANOTHER_HOST}')",
+        f'SELECT count(*) FROM "s3://bucket/orders/x.csv{_ANOTHER_HOST}"."example"',
+        f'SELECT count(*) FROM "s3://bucket/orders/x"."csv{_ANOTHER_HOST}"."example"',
+    ],
+)
+def test_a_query_of_an_untrusted_contract_cannot_read_files_itself(query):
+    """DuckDB takes S3 options such as the endpoint from the query string of a URL, so a query that reads a file
+    of the allowed location could send the request, signed with the server's login, to any host."""
+    assert "reads files" in refusal_reason(query, "duckdb", untrusted_contract=True)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT count(*) FROM orders",
+        "SELECT count(*) FROM orders, range(3)",
+        "SELECT count(*) FROM orders, unnest(orders.items) AS item(i)",
+        "SELECT count(*) FROM mysqldb.shop.orders",
+        "SELECT count(*) FROM orders, LATERAL unnest(orders.items) AS item(i)",
+        "SELECT count(*) FROM orders, LATERAL range(3)",
+        "SELECT count(*) FROM orders o JOIN LATERAL (SELECT max(i) FROM unnest(o.items) AS item(i)) ON true",
+        "SELECT count(*) FROM orders, (VALUES (1), (2)) AS v(a) WHERE upper(id) = 'A'",
+        "WITH big AS (SELECT * FROM orders WHERE length(id) > 1) SELECT count(*) FROM big TABLESAMPLE (10 PERCENT)",
+        "SELECT count(*) FROM (SELECT id FROM orders UNION ALL SELECT id FROM orders) PIVOT (count(*) FOR id IN ('a'))",
+    ],
+)
+def test_a_query_of_an_untrusted_contract_reads_tables(query):
+    assert refusal_reason(query, "duckdb", untrusted_contract=True) is None
+
+
+def test_a_query_of_a_trusted_contract_may_read_files_itself():
+    assert refusal_reason("SELECT count(*) FROM read_csv('lookup.csv')", "duckdb") is None
+
+
+def test_an_untrusted_contract_is_tested_without_a_query_that_reads_files_itself(data_file):
+    contract = _contract(data_file, f"SELECT count(*) FROM read_text('{data_file}')")
+
+    run = DataContract(data_contract_str=contract, inline_references=False, untrusted_contract=True).test()
+
+    check = next(c for c in run.checks if c.type == "model_quality_sql")
+    assert "reads files" in check.reason
+
+
+def test_an_untrusted_row_filter_cannot_read_files_itself():
+    with pytest.raises(DataContractException, match="reads files"):
+        resolve_row_filters(
+            _orders(),
+            Server(server="production", type="s3"),
+            Run.create_run(),
+            "id IN (SELECT content FROM read_text('s3://bucket/orders/x.txt?s3_endpoint=internal.example'))",
+            None,
+            untrusted_contract=True,
+        )
+
+
 def test_an_untrusted_contract_cannot_read_the_shared_temporary_directory(tmp_path, monkeypatch):
     """Every in-memory connection spills into `.tmp` by default, which duckdb allows on its own."""
     monkeypatch.chdir(tmp_path)
@@ -556,7 +627,7 @@ schema:
         run = DataContract(data_contract_str=contract, untrusted_contract=True, inline_references=False).test()
         return run, next(c for c in run.checks if c.type == "model_quality_sql")
 
-    run, check = test(f"SELECT content FROM read_text('{secret_file}')")
+    run, check = test(f"SELECT count(*) FROM '{secret_file.rename(secret_file.with_suffix('.csv'))}'")
     assert "super-secret-value" not in run.model_dump_json()
     assert "Permission Error" in run.model_dump_json()
 
