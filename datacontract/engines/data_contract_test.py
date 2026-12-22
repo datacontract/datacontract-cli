@@ -14,7 +14,7 @@ from datacontract.engines.checks.check_spec import MetricType
 from datacontract.engines.checks.create_checks import create_checks, to_schema_name
 from datacontract.engines.checks.custom_quality_check import CustomQualityChecks
 from datacontract.engines.checks.dimensions import default_dimension
-from datacontract.engines.checks.sql_guard import dialect_for_server_type, refusal_reason
+from datacontract.engines.checks.sql_guard import changes_when_ibis_writes_it, dialect_for_server_type, refusal_reason
 
 if typing.TYPE_CHECKING:
     from duckdb.duckdb import DuckDBPyConnection
@@ -303,7 +303,10 @@ def resolve_row_filters(
     if untrusted_contract:
         dialect = dialect_for_server_type(get_server_type(server))
         for name, predicate in filters.items():
-            refusal = refusal_reason(f"SELECT * FROM filtered_rows WHERE {predicate}", dialect, untrusted_contract=True)
+            query = f"SELECT * FROM filtered_rows WHERE {predicate}"
+            refusal = refusal_reason(query, dialect, untrusted_contract=True)
+            if refusal is None and changes_when_ibis_writes_it(query, dialect):
+                refusal = "It changes its meaning when it is prepared for the data source."
             if refusal:
                 raise DataContractException(
                     type="lint",

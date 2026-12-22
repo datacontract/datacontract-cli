@@ -16,6 +16,7 @@ it cannot catch Redshift-only dialect divergences (POSIX regex, temp-view-backed
 """
 
 import pytest
+import yaml
 from testcontainers.postgres import PostgresContainer
 
 from datacontract.data_contract import DataContract
@@ -67,6 +68,40 @@ def test_test_redshift_wrong_physical_type_fails(postgres_container, monkeypatch
     assert failed == {
         "Check that field field_two has physical type bigint": "expected physical type 'bigint' but the column is 'integer'"
     }
+
+
+def test_test_redshift_backslash_before_a_quote_does_not_end_a_string(postgres_container, monkeypatch):
+    """Redshift reads a backslash in a string as an escape, as Postgres does with `standard_conforming_strings` off.
+    A value of the contract stays a value there, and a pattern in custom SQL and in a row filter keeps matching."""
+    monkeypatch.setenv("DATACONTRACT_REDSHIFT_USERNAME", postgres.username)
+    monkeypatch.setenv("DATACONTRACT_REDSHIFT_PASSWORD", postgres.password)
+    _init_sql("fixtures/postgres/data/data.sql")
+    _psql(f"ALTER DATABASE {postgres.dbname} SET standard_conforming_strings = off")
+
+    contract = yaml.safe_load(_setup_datacontract("fixtures/redshift/odcs.yaml"))
+    contract["servers"][0]["host"] = "127.0.0.1"
+    # Escaped as for Postgres, this value would end the query of the checks, which names the filtered table `t2`
+    injection = r"\') THEN 1 ELSE 0 END) FROM my_table AS t2; CREATE TABLE injected (i int); COMMIT; --"
+    field_one = contract["schema"][0]["properties"][0]
+    field_one["logicalTypeOptions"] = {"pattern": r"-\\d{3}-"}
+    field_one["quality"] = [
+        {"metric": "missingValues", "arguments": {"missingValues": [injection]}, "mustBe": 0},
+    ]
+    contract["schema"][0]["quality"] = [
+        {"type": "sql", "query": rf"SELECT COUNT(*) FROM my_table WHERE field_one ~ {pattern}", "mustBe": 10}
+        for pattern in (r"'-\\d{3}-'", r"$$-\d{3}-$$")
+    ]
+
+    run = DataContract(data_contract_str=yaml.safe_dump(contract), filter=r"field_one ~ $$-\d{3}-$$").test()
+
+    assert {check.name: check.reason for check in run.checks if check.result != ResultEnum.passed} == {}
+    assert _psql("SELECT to_regclass('injected') IS NULL") == "t"
+
+
+def _psql(sql):
+    exit_code, output = postgres.exec(["psql", "-U", postgres.username, "-d", postgres.dbname, "-Atc", sql])
+    assert exit_code == 0, output
+    return output.decode().strip()
 
 
 def _setup_datacontract(file):

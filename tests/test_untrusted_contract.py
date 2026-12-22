@@ -12,7 +12,9 @@ from types import SimpleNamespace
 
 import duckdb
 import fastjsonschema
+import ibis
 import pytest
+import sqlglot
 from fastapi.testclient import TestClient
 from open_data_contract_standard.model import (
     DataQuality,
@@ -26,7 +28,7 @@ from datacontract.api import ALLOW_LOCAL_FILES_ENV, API_KEY_ENV, app
 from datacontract.data_contract import DataContract
 from datacontract.engines.checks import sql_guard
 from datacontract.engines.checks.create_checks import prepare_query
-from datacontract.engines.checks.sql_guard import dialect_for_server_type, refusal_reason
+from datacontract.engines.checks.sql_guard import changes_when_ibis_writes_it, dialect_for_server_type, refusal_reason
 from datacontract.engines.data_contract_test import resolve_row_filters
 from datacontract.engines.ibis.connections import duckdb_connection
 from datacontract.engines.ibis.connections.connect import _use_attached_database
@@ -36,6 +38,8 @@ from datacontract.engines.ibis.connections.duckdb_connection import (
     restrict_to_paths,
     to_azure_storage_account,
 )
+from datacontract.engines.ibis.connections.redshift_compiler import RedshiftOverPostgres
+from datacontract.engines.ibis.ibis_check_execute import _run_scalar
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import ResultEnum, Run
 
@@ -171,6 +175,109 @@ def test_a_column_named_like_a_refused_function_is_allowed():
     assert refusal_reason("SELECT count(query) FROM orders WHERE mysql_query IS NULL", "duckdb") is None
 
 
+@pytest.fixture
+def no_access(monkeypatch):
+    """Fails a test in which a host is reached or a file is opened."""
+
+    def access(*args, **kwargs):
+        raise AssertionError(f"accessed {args}")
+
+    monkeypatch.setattr("socket.socket.connect", access)
+    monkeypatch.setattr("builtins.open", access)
+
+
+@pytest.mark.parametrize(
+    "server_type, query",
+    [
+        ("postgres", "SELECT set_config('standard_conforming_strings', 'off', false)"),
+        ("postgres", "SELECT pg_catalog.\"set_config\"('standard_conforming_strings', 'off', false)"),
+        ("postgres", "SELECT * FROM pg_read_file('/etc/passwd')"),
+        ("postgres", "SELECT pg_import_system_collations('public')"),
+        ("postgres", "SELECT pg_try_advisory_lock(1)"),
+        ("postgres", "SELECT count(*) FROM orders WHERE lo_unlink(16400) = 1"),
+        ("postgres", "SELECT * FROM dblink('host=192.0.2.1', 'DROP TABLE orders') AS t(a text)"),
+        ("postgres", "SELECT ts_rewrite('a'::tsquery, 'SELECT set_config(''a.b'', ''c'', false)::tsquery')"),
+        # `(x).f` calls f(x), and so does `x.f` for the row x of a function that returns single values
+        ("postgres", "SELECT ('/etc/passwd'::text).pg_read_file"),
+        ("postgres", "SELECT ('orders_id_seq'::regclass).nextval"),
+        ("postgres", "SELECT (16400::oid).lo_unlink"),
+        (
+            "postgres",
+            "SELECT count(*) FROM (SELECT ('SELECT to_tsvector(set_config(''a.b'', ''c'', false))'::text).ts_stat) s",
+        ),
+        ("postgres", "SELECT count(*) FROM (SELECT '/etc/passwd'::text AS c) t WHERE (t.c).pg_read_file IS NULL"),
+        ("postgres", "SELECT x.pg_read_file FROM unnest(ARRAY['/etc/passwd'::text]) AS x"),
+        ("postgres", "SELECT http(('GET', 'http://192.0.2.1/', NULL, NULL, NULL)::http_request)"),
+        (
+            "postgres",
+            "WITH r AS (SELECT ('GET', 'http://192.0.2.1/', NULL, NULL, NULL)::http_request AS req) SELECT (req).http FROM r",
+        ),
+        ("postgres", "SELECT (r.payload).invoke FROM requests r"),
+        ("redshift", "SELECT set_config('search_path', 'other', false)"),
+        ("redshift", "SELECT (1234).pg_terminate_backend"),
+        ("clickhouse", "SELECT * FROM url('http://169.254.169.254/latest/meta-data/', 'RawBLOB')"),
+        ("clickhouse", "SELECT count(*) FROM orders WHERE id IN (SELECT id FROM remote('192.0.2.1:9000', db.orders))"),
+        ("clickhouse", "SELECT file('/etc/passwd')"),
+        ("clickhouse", "SELECT * FROM hive('thrift://192.0.2.1:9083', 'd', 't', 'a String', 'a')"),
+        ("clickhouse", "SELECT * FROM oss('http://169.254.169.254/', 'RawBLOB')"),
+        ("clickhouse", "SELECT * FROM cosn('http://169.254.169.254/', 'RawBLOB')"),
+        ("clickhouse", "SELECT count(*) FROM icebergS3Cluster('c', 'http://192.0.2.1/')"),
+        ("sqlserver", "SELECT * FROM OPENQUERY(other, 'DELETE FROM orders')"),
+        ("oracle", "SELECT UTL_HTTP.REQUEST('http://192.0.2.1/') FROM dual"),
+        ("oracle", "SELECT SYS.UTL_INADDR.GET_HOST_NAME FROM dual"),
+        ("oracle", "SELECT HTTPURITYPE('http://192.0.2.1/').getclob() FROM dual"),
+        ("trino", "SELECT * FROM TABLE(pg.system.query(query => 'DELETE FROM orders'))"),
+        ("athena", "SELECT * FROM TABLE(pg.system.query(query => 'DELETE FROM orders'))"),
+        ("bigquery", "SELECT * FROM EXTERNAL_QUERY('conn', 'SELECT 1')"),
+        ("dremio", "SELECT * FROM TABLE(pg.external_query('DELETE FROM orders'))"),
+        ("databricks", "SELECT reflect('java.lang.System', 'getenv', 'TOKEN')"),
+        ("databricks", "SELECT secret('scope', 'key')"),
+        ("hive", "SELECT java_method('java.lang.System', 'getenv', 'TOKEN')"),
+        ("hive", "SELECT get_splits('SELECT id FROM orders', 1)"),
+        ("impala", "SELECT ai_generate_text_default(note) FROM orders"),
+        ("dataframe", "SELECT reflect('java.lang.System', 'getenv', 'TOKEN')"),
+        ("snowflake", "SELECT SYSTEM$CANCEL_ALL_QUERIES(1234)"),
+    ],
+)
+def test_a_function_that_acts_outside_the_queried_tables_is_refused(no_access, server_type, query):
+    dialect = dialect_for_server_type(server_type)
+
+    assert "acts outside the tables" in refusal_reason(query, dialect, untrusted_contract=True)
+    # A trusted contract may read from elsewhere, but neither write nor run code
+    only_reads = server_type in ("clickhouse", "sqlserver", "oracle", "trino", "athena", "bigquery", "dremio")
+    assert (refusal_reason(query, dialect) is None) == only_reads
+
+
+@pytest.mark.parametrize(
+    "query", [r"""SELECT U&"set\005fconfig"('a.b', 'c', false)""", r"""SELECT ('x'::text).u&"pg_read\005ffile" """]
+)
+def test_a_function_name_with_unicode_escapes_is_refused_on_postgres(no_access, query):
+    """sqlglot reads these as a column `U` and an `&` operator, Postgres as the names set_config and pg_read_file."""
+    assert "Unicode escapes" in refusal_reason(query, "postgres")
+
+
+@pytest.mark.parametrize(
+    "server_type, query",
+    [
+        ("postgres", "SELECT count(set_config) FROM orders"),
+        ("postgres", "SELECT count(http) FROM requests"),
+        ("postgres", "SELECT (o.address).city FROM orders o"),
+        ("postgres", "SELECT ts_rewrite('a & b'::tsquery, 'a'::tsquery, 'c'::tsquery)"),
+        ("postgres", "SELECT length(loread(lo_open(16400, 262144), 100))"),
+        ("postgres", 'SELECT menu&"flags" FROM orders'),
+        ("clickhouse", "SELECT count(url) FROM db.file AS f WHERE f.url != '' AND URLHash(url) > 0"),
+        ("clickhouse", "SELECT count(*) FROM numbers(10)"),
+        ("clickhouse", "SELECT count(*) FROM orders_of_day(day = '2026-01-01')"),
+        ("oracle", "SELECT count(*) FROM orders WHERE UTL_RAW.LENGTH(a) > DBMS_LOB.GETLENGTH(b)"),
+        ("trino", "SELECT count(q.query) FROM system.runtime.queries q"),
+        ("sqlserver", "SELECT details.query('/a') FROM orders"),
+        ("snowflake", "SELECT SYSTEM$TYPEOF(id) FROM orders"),
+    ],
+)
+def test_a_query_that_only_resembles_a_refused_one_is_allowed(server_type, query):
+    assert refusal_reason(query, dialect_for_server_type(server_type), untrusted_contract=True) is None
+
+
 @pytest.mark.parametrize(
     "server_type, query",
     [
@@ -230,12 +337,256 @@ def test_a_nested_comment_cannot_hide_a_second_statement_on_postgres():
     assert refusal_reason(query, dialect_for_server_type("postgres")) is not None
 
 
+@pytest.mark.parametrize(
+    "server_type, query",
+    [
+        ("sqlserver", "SELECT count(*) FROM orders WITH ('NOLOCK) DELETE FROM orders; SELECT (1')"),
+        ("sqlserver", "SELECT DATEADD('day) DELETE FROM orders; SELECT (1', 1, d) FROM orders"),
+        ("local", "SELECT a COLLATE 'nocase FROM orders; DELETE FROM orders; SELECT count(*)' FROM orders"),
+    ],
+)
+def test_a_string_that_sqlglot_writes_as_sql_cannot_hide_a_second_statement(server_type, query):
+    """sqlglot reads the string as a name and writes it back without quotes, and the query runs as written back."""
+    assert "changes its meaning" in refusal_reason(query, dialect_for_server_type(server_type))
+
+
+def _is_refused_or_stays_one_query(query, server_type):
+    """Whether sqlglot writes the escape of a quote, and so what ibis runs, depends on its version."""
+    if refusal_reason(query, server_type) is not None or changes_when_ibis_writes_it(query, server_type):
+        return True
+    ibis_dialect = RedshiftOverPostgres if server_type == "redshift" else server_type
+    written = sqlglot.parse_one(query, read=ibis_dialect).sql(ibis_dialect)
+    return len(sqlglot.parse(written, read=server_type)) == 1
+
+
+@pytest.mark.parametrize("server_type", ["postgres", "redshift"])
+@pytest.mark.parametrize(
+    "query",
+    [
+        r"SELECT E'\\' AS a, '; DROP TABLE orders; --' AS b",
+        "SELECT now() - INTERVAL '1 day 2 hours''; DROP TABLE orders; --' FROM orders",
+        "SELECT col ->> 'a''; DROP TABLE orders; --' FROM orders",
+        "SELECT DATE_PART('year FROM created_at) FROM orders; DROP TABLE orders; --', created_at) FROM orders",
+    ],
+)
+def test_text_does_not_become_a_statement_when_ibis_writes_the_query(server_type, query):
+    assert _is_refused_or_stays_one_query(query, server_type)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        r"SELECT count(*) FROM orders WHERE JSON_EXTRACT_PATH_TEXT(payload, 'a\') IS NULL; DROP TABLE orders; --') = 'x'",
+        r"SELECT count(*) FROM orders WHERE created_at > GETDATE() - INTERVAL '1 day 2 hours\'; DROP TABLE orders; --'",
+        r"SELECT count(*) FROM orders WHERE payload ->> 'a\'; DROP TABLE orders; --' = 'x'",
+    ],
+)
+def test_text_after_an_escaped_quote_does_not_become_a_statement_on_redshift(query):
+    assert _is_refused_or_stays_one_query(query, "redshift")
+
+
+@pytest.mark.parametrize("query", [r"SELECT count(*) FROM orders WHERE name = 'O\'Brien'", r"SELECT '\\d\'; --'"])
+def test_an_escaped_quote_is_allowed_in_an_ordinary_string_on_redshift(query):
+    assert refusal_reason(query, "redshift") is None
+
+
+@pytest.mark.parametrize("server_type", ["postgres", "redshift", "local"])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT count(*) FROM orders WHERE name = 'O''Brien' -- it's fine",
+        r"SELECT count(*) FROM orders WHERE code ~ '^\d+$'",
+        "SELECT count(*) FROM orders WHERE created_at > now() - INTERVAL '1 day'",
+        "SELECT count(*) FROM orders WHERE payload ->> 'status' = 'open'",
+    ],
+)
+def test_a_query_that_keeps_its_meaning_when_ibis_writes_it_is_allowed(server_type, query):
+    assert refusal_reason(query, dialect_for_server_type(server_type)) is None
+
+
+def test_text_that_becomes_a_statement_when_ibis_writes_the_query_does_not_write_a_file(data_file, tmp_path):
+    written = tmp_path / "written.csv"
+    query = (
+        r"WITH x AS (SELECT E'a\\\\', ') SELECT 1; "  # YAML halves the backslashes
+        f"COPY (SELECT 42) TO $${written}$$; SELECT 1 --') SELECT 1"
+    )
+
+    DataContract(data_contract_str=_contract(str(data_file), query, 1)).test()
+
+    assert not written.exists()
+
+
+@pytest.mark.parametrize(
+    "server_types, query",
+    [
+        # PostgreSQL allows a no-break space in the tag of a dollar-quoted string
+        ("postgres redshift local", "SELECT $a\u00a0OR\u00a0$b OR '$a\u00a0OR\u00a0$; DROP TABLE orders; --'"),
+        # and hides a write in the one statement as well as a second statement
+        (
+            "postgres redshift local",
+            "WITH x AS (SELECT $a\u00a0OR\u00a0$b OR '$a\u00a0OR\u00a0$), y AS (DELETE FROM orders RETURNING 1) "
+            "SELECT 1 --') SELECT 1",
+        ),
+        # `by$a$` is a name, not the keyword BY and the start of a string
+        (
+            "postgres redshift local",
+            "SELECT 1, cluster by$a$ FROM (SELECT 1 AS cluster) t; DROP TABLE orders; --$a$",
+        ),
+        (
+            "postgres redshift",
+            "SELECT 1, sort by$/*||'*/ FROM (SELECT 1 AS sort) t; DROP TABLE orders; --' -- $",
+        ),
+        # a comment that starts within what sqlglot reads as an operator
+        ("postgres redshift", "SELECT 1 #--'\n2; DROP TABLE orders; --'"),
+        ("local", "SELECT 10 //*||'*/ 2; DROP TABLE orders; --'"),
+        # the backslash is an escape in the part of an E'' string after a line break too
+        ("postgres redshift local", "SELECT INTERVAL E'1 day'\n'\\', '; DROP TABLE orders; --'"),
+        # DuckDB takes the quote in the comment as the start of a string, and so keeps the no-break space, which makes
+        # `$a$` part of a name
+        ("local", "/* ' */ SELECT 'b' LIKE\u00a0$a$; DROP TABLE orders; --$a$"),
+    ],
+)
+def test_text_the_database_reads_differently_cannot_hide_a_statement(server_types, query):
+    for server_type in server_types.split():
+        assert refusal_reason(query, dialect_for_server_type(server_type)) is not None, server_type
+
+
+@pytest.mark.parametrize(
+    "server_types, query",
+    [
+        (
+            "postgres redshift local",
+            "SELECT count(*) /* it's */ FROM orders -- $a$ it's\nWHERE note = $$it's$$ OR note = $a$ $$ $a$",
+        ),
+        ("postgres redshift local", "SELECT max(a$b$) FROM orders WHERE \"it's $a$\" = 'x$a$' OR c$b$ = E'it\\'s'"),
+        ("postgres redshift local", "SELECT count(*) FROM orders WHERE note = 'a'\n'b'\nGROUP\nBY id"),
+        ("postgres redshift", "SELECT /*+ SeqScan(orders) */ count(*) FROM orders WHERE tags #>> '{a,b}' = 'x'"),
+        ("postgres redshift local", "SELECT count(*)\u00a0FROM orders WHERE id =\u00a01"),
+        # DuckDB reads these spaces as plain ones
+        ("local", "SELECT count(*) FROM orders WHERE note =\u00a0$$x$$"),
+        ("local", "SELECT count(*) FROM orders WHERE note IN (\u00a0$$x$$,\u00a0$$y$$)"),
+        ("local", "SELECT count(*) FROM orders WHERE note =\u00a0$a$x$a$"),
+        ("local", "SELECT count(*) FROM orders WHERE note = \u3000$$x$$"),
+        ("local", "SELECT count(*) FROM orders WHERE note =\u00a0E'\\'$x$' OR id = 1"),
+    ],
+)
+def test_strings_comments_and_names_that_are_read_alike_are_allowed(server_types, query):
+    for server_type in server_types.split():
+        assert refusal_reason(query, dialect_for_server_type(server_type)) is None, server_type
+
+
+@pytest.mark.parametrize(
+    "query, value",
+    [
+        ("SELECT count(*) FROM (PIVOT (SELECT 1 AS id, 'a' AS kind) ON kind USING sum(id));", 1),
+        # written back by sqlglot, the first string ends only at the start of the second one
+        ("SELECT E'a\\\\', '; CREATE TABLE pwned AS SELECT 1; --'", "a\\"),
+        # the statements in front of the only SELECT count too
+        ("WITH x AS (SELECT E'a\\\\', ') INSERT INTO orders VALUES (1); SELECT 1 --') SELECT 1", 1),
+        ("SELECT count(*) FROM (PIVOT (SELECT 1 AS a, 2 AS b) ON a, b)", 1),
+        ("SELECT 1; CREATE TABLE pwned AS SELECT 1", None),
+        ("SELECT 1; CREATE TABLE pwned AS SELECT 1; SELECT 1", None),
+    ],
+)
+def test_a_quality_rule_runs_as_a_single_statement_on_duckdb(query, value):
+    con = ibis.duckdb.connect()
+    con.raw_sql("CREATE TABLE orders (id INTEGER)")
+
+    if value is None:
+        with pytest.raises(ValueError, match="more than one statement"):
+            _run_scalar(con, query, None)
+    else:
+        assert _run_scalar(con, query, None) == value
+
+    assert con.list_tables() == ["orders"]
+    assert con.raw_sql("SELECT count(*) FROM orders").fetchone() == (0,)
+
+
 @pytest.mark.parametrize("server_type", ["postgres", "local", "snowflake", "bigquery"])
 def test_a_line_comment_may_contain_a_slash_and_a_star(server_type):
     """A line comment ends at the line break on every data source, whatever it contains."""
     query = "SELECT count(*) FROM orders -- from s3://bucket/raw/*.csv"
 
     assert refusal_reason(query, dialect_for_server_type(server_type)) is None
+
+
+@pytest.mark.parametrize(
+    "server_types, start",
+    [
+        ("impala", "-- +straight_join /*\n '*/\n"),
+        ("impala", "-- +`\n '`\n"),
+        ("impala", "-- +straight_join '\n '\n"),
+        ("impala", '-- +straight_join "\n \'"\n'),
+        ("impala", "--+straight_join --\n '\n"),
+        ("impala", "/* +straight_join -- */ '\n*/"),
+        ("impala databricks dataframe dremio", "/*+straight_join -- */ '\n*/"),
+        ("impala databricks dataframe dremio", "DISTINCT /*+straight_join /*/ '*/ */"),
+        ("impala databricks dataframe dremio", "DISTINCT /*+ SKEW('a\\') */ '*/"),
+        ("impala bigquery", "1 AS `a\\` , '`"),
+        ("dremio", "/***/ '*/"),
+    ],
+)
+def test_a_hint_a_name_or_a_comment_that_ends_later_cannot_hide_a_write(server_types, start):
+    """The engine reads past the end that sqlglot finds, up to a quote or `*/` in the string after it, so the INSERT
+    in that string runs."""
+    query = f"WITH t AS (SELECT {start} 1) INSERT INTO orders SELECT 1 -- ' AS x) SELECT * FROM t"
+
+    for server_type in server_types.split():
+        assert refusal_reason(query, dialect_for_server_type(server_type)) is not None, server_type
+
+
+@pytest.mark.parametrize(
+    "server_types, query",
+    [
+        ("impala", "SELECT -- +straight_join\n count(*) FROM orders"),
+        ("impala", "SELECT /* +straight_join */ count(*) FROM orders"),
+        ("impala hive databricks dataframe dremio", "SELECT /*+ straight_join */ count(*) FROM orders"),
+        ("hive databricks dataframe", "SELECT /*+ MAPJOIN(`c`), REPARTITION(3, `größe`) */ count(*) FROM orders o"),
+        ("databricks", "SELECT /*+ SKEW('orders', 'customer-id', (0, 1)) */ count(*) FROM orders"),
+        ("databricks dataframe", "SELECT count(*) FROM orders -- + the customer's returns"),
+        ("impala hive databricks dremio", "SELECT count(*) FROM orders -- the customer's orders, s3://bucket/*.csv"),
+        ("impala hive databricks dremio", "SELECT count(*) FROM orders /** the customer's -- orders **/"),
+    ],
+)
+def test_a_plain_hint_or_an_ordinary_comment_is_allowed(server_types, query):
+    for server_type in server_types.split():
+        assert refusal_reason(query, dialect_for_server_type(server_type)) is None, server_type
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT 1 FROM orders EXEC ('DROP TABLE orders; COMMIT')",
+        "SELECT 1 FROM orders\nexecute ('DROP TABLE orders')",
+        "SELECT count(*) DELETE FROM orders",
+        "SELECT 1 SHUTDOWN",
+        "SELECT 1 FROM orders COMMIT",
+        "SELECT 1 FROM orders/**/EXEC('DROP TABLE orders')",
+        "SELECT 1 FROM orders USE master",
+        "SELECT count(*) FROM (SELECT 1 AS a) AS t EXEC sp_configure",
+        "SELECT 0x1USE master",
+        "SELECT 0xSHUTDOWN",
+    ],
+)
+def test_a_statement_without_a_semicolon_in_front_of_it_is_refused_on_sql_server(query):
+    """T-SQL needs none, and sqlglot reads the first word of the statement as an alias."""
+    assert refusal_reason(query, dialect_for_server_type("sqlserver")) is not None
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT count([delete]) AS \"update\", N'EXEC' FROM orders WHERE note = 'DROP it' -- DELETE later",
+        "SELECT count(*) FROM orders o INNER MERGE JOIN lines l ON o.id = l.id",
+        "SELECT count(*) FROM orders OPTION (MERGE JOIN)",
+        "SELECT TOP 1 id, IIF(id > 1, 1, 0), is_deleted, set_id FROM orders WITH (NOLOCK) ORDER BY id",
+        "SELECT id FROM orders ORDER BY id OFFSET 1 ROWS FETCH NEXT 1 ROWS ONLY",
+        "SELECT CASE WHEN id = 1 THEN 1 ELSE 0 END FROM orders",
+        "SELECT count(*) FROM orders WHERE flags = 0xDEADBEEF",
+    ],
+)
+def test_words_of_a_statement_are_allowed_elsewhere_on_sql_server(query):
+    assert refusal_reason(query, dialect_for_server_type("sqlserver")) is None
 
 
 @pytest.mark.parametrize("server_type", ["hive", "databricks", "dataframe"])
@@ -477,6 +828,9 @@ def test_the_sandbox_holds_no_aws_login_of_the_server(monkeypatch):
         "SELECT current_setting('s3_secret_access_key')",
         "SELECT value FROM duckdb_settings() WHERE name = 's3_session_token'",
         "SELECT count(*) FROM load_aws_credentials('default')",
+        # DuckDB drops the zero-width space, sqlglot reads it as part of the name
+        "SELECT current_setting\u200b('s3_secret_access_key')",
+        "SELECT count(*) FROM (PIVOT orders ON id), duckdb_settings\u200b()",
     ],
 )
 def test_the_settings_and_the_aws_login_of_the_server_are_refused_on_duckdb(query):
@@ -484,6 +838,8 @@ def test_the_settings_and_the_aws_login_of_the_server_are_refused_on_duckdb(quer
 
 
 _ANOTHER_HOST = "?s3_endpoint=internal.example&s3_use_ssl=false&s3_url_style=path"
+_URL = "s3://bucket/orders/x.csv?s3_endpoint=192.0.2.1&s3_use_ssl=false&s3_url_style=path"
+_BUILT_URL = "'s3' || chr(58) || '//bucket/orders/x.csv?s3_endpoint=192.0.2.1'"
 
 
 @pytest.mark.parametrize(
@@ -502,12 +858,56 @@ _ANOTHER_HOST = "?s3_endpoint=internal.example&s3_use_ssl=false&s3_url_style=pat
         f"SELECT count(*) FROM system.main.read_text('s3://bucket/orders/x.csv{_ANOTHER_HOST}')",
         f'SELECT count(*) FROM "s3://bucket/orders/x.csv{_ANOTHER_HOST}"."example"',
         f'SELECT count(*) FROM "s3://bucket/orders/x"."csv{_ANOTHER_HOST}"."example"',
+        # DuckDB joins string literals on separate lines
+        f"SELECT count(*) FROM '{_URL[:3]}'\n'{_URL[3:]}'",
+        f"SELECT count(*) FROM orders, '{_URL[:4]}'\n-- it's one literal\n'{_URL[4:]}'",
+        # sqlglot reads the URL as an alias
+        f"SELECT count(*) FROM (TABLE '{_URL}')",
+        f'SELECT count(*) FROM (TABLE "{_URL}")',
+        f"SELECT count(*) FROM orders JOIN (TABLE '{_URL}') ON true",
+        f"SELECT * FROM (DESC '{_URL}')",
+        f"SELECT count(*) FROM orders, orders a\u2028UNION\u2028SELECT\u20281, '{_URL}'",
+        f"SELECT count(*) FROM\u200borders, /* ' */ orders a\u200bUNION\u200bSELECT\u200b1, '{_URL}'",
+        # only a name in this text, but SQL in the text that ibis writes and runs
+        f"WITH t($$a) AS (SELECT * FROM read_text({_BUILT_URL})) SELECT a FROM t -- $$) AS (SELECT 1) SELECT a FROM t",
+        # reads the file as a table of the statement that wraps it
+        f"SELECT max(max) FROM (SUMMARIZE '{_URL}')",
+        f"SELECT max(max) FROM (SUMMARIZE TABLE '{_URL}')",
+        f"SELECT max(max) FROM (SUMMARIZE\u200b'{_URL}')",
+        f'SELECT max(max) FROM (SUMMARIZE (DESC (TABLE "{_URL}")))',
+        f"SELECT count(*) FROM (SHOW '{_URL}')",
+        f'SELECT count(*) FROM (PIVOT_LONGER "{_URL}" CROSS JOIN orders ON id)',
+        # a quoted type name, which sqlglot writes without the quotes
+        f"""SELECT CAST(1 AS "x) OR id IN (SELECT content FROM read_text('{_URL}')) OR (1=1") FROM orders""",
+        "WITH RECURSIVE t(a, $$b) USING KEY (a) AS (SELECT content, 1 FROM read_text('/etc/passwd') UNION SELECT a, 1 "
+        "FROM t WHERE false) SELECT a FROM t -- $$) AS (SELECT 1, 2 UNION SELECT 1, 2 FROM t) SELECT a FROM t",
+        # DuckDB gives no parse tree of a PIVOT without IN
+        f"SELECT count(*) FROM (PIVOT orders ON id USING count(*)), (TABLE '{_URL}')",
+        f"SELECT count(*) FROM (PIVOT (TABLE '{_URL}') ON id USING count(*))",
+        f"SELECT 1 FROM (PIVOT orders ON id), orders a\u200bUNION\u200bSELECT\u200b1, read_text({_BUILT_URL})",
     ],
 )
 def test_a_query_of_an_untrusted_contract_cannot_read_files_itself(query):
-    """DuckDB takes S3 options such as the endpoint from the query string of a URL, so a query that reads a file
-    of the allowed location could send the request, signed with the server's login, to any host."""
     assert "reads files" in refusal_reason(query, "duckdb", untrusted_contract=True)
+
+
+@pytest.mark.parametrize(
+    "query, reason",
+    [
+        # sqlglot reads the FROM clause as a comment, as a string, or not as one
+        (f"SELECT MAP {{#1: 1}} FROM '{_URL}' -- #}} {{'a': 1}}", "reads differently"),
+        (f"SELECT MAP {{#1: 1}} FROM read_text({_BUILT_URL}) -- #}} {{'a': 1}}", "reads differently"),
+        (f"SELECT $1-$2 FROM '{_URL}' -- $1-$", "reads differently"),
+        (
+            f"SELECT MAP {{#1: 1}} FROM (PIVOT orders ON id), read_text({_BUILT_URL}) -- #}} {{'a': 1}}",
+            "reads differently",
+        ),
+        # DuckDB stops reading a query at a NUL character
+        (f"SELECT 1 FROM \"'{_URL}'\0 UNION SELECT 1\"", "NUL character"),
+    ],
+)
+def test_a_file_read_that_the_check_cannot_see_is_refused(query, reason):
+    assert reason in refusal_reason(query, "duckdb", untrusted_contract=True)
 
 
 @pytest.mark.parametrize(
@@ -523,6 +923,21 @@ def test_a_query_of_an_untrusted_contract_cannot_read_files_itself(query):
         "SELECT count(*) FROM orders, (VALUES (1), (2)) AS v(a) WHERE upper(id) = 'A'",
         "WITH big AS (SELECT * FROM orders WHERE length(id) > 1) SELECT count(*) FROM big TABLESAMPLE (10 PERCENT)",
         "SELECT count(*) FROM (SELECT id FROM orders UNION ALL SELECT id FROM orders) PIVOT (count(*) FOR id IN ('a'))",
+        "SELECT count(*) FROM orders WHERE link LIKE 'https://%' OR link IN ('s3:'\n'//bucket', 'https://192.0.2.1')",
+        "SELECT count(*)\u00a0FROM orders",
+        "SELECT count(*) FROM (TABLE orders)",
+        "SELECT max(max) FROM (SUMMARIZE orders)",
+        'SELECT CAST(status AS "order status") FROM orders',
+        r"SELECT count(*) FROM orders WHERE path = E'a\\'",
+        """SELECT count(*) FROM (PIVOT orders ON "https://schema.org/name" USING count(*))""",
+        """SELECT p."https://schema.org/name" FROM (PIVOT orders ON id, country USING count(*)) AS p""",
+        """SELECT {'https://k': 1} FROM (PIVOT (PIVOT orders ON id) ON country USING count(*))""",
+        "SELECT count(*) FROM (PIVOT orders ON id USING count(*)) WHERE country = 'a\u00a0b\u200d'",
+        "SELECT count(*) FROM\u00a0(PIVOT orders ON id\u00a0USING count(*))",
+        "SELECT count(*) FROM (PIVOT orders ON id USING count(*)) WHERE link = 'a'\n'b'",
+        'SELECT max(shipped::"timestamp with time zone") FROM orders',
+        "SELECT count(*) FROM (PIVOT orders ON id USING sum(amount) GROUP BY country) -- it's one row per country",
+        """SELECT * FROM (PIVOT (SELECT "Größe" FROM orders WHERE link LIKE 'https://%') ON "Größe" USING count(*))""",
     ],
 )
 def test_a_query_of_an_untrusted_contract_reads_tables(query):
@@ -542,13 +957,20 @@ def test_an_untrusted_contract_is_tested_without_a_query_that_reads_files_itself
     assert "reads files" in check.reason
 
 
-def test_an_untrusted_row_filter_cannot_read_files_itself():
+@pytest.mark.parametrize(
+    "predicate",
+    [
+        "id IN (SELECT content FROM read_text('s3://bucket/orders/x.txt?s3_endpoint=internal.example'))",
+        f"id IN (SELECT id FROM (TABLE '{_URL}'))",
+    ],
+)
+def test_an_untrusted_row_filter_cannot_read_files_itself(predicate):
     with pytest.raises(DataContractException, match="reads files"):
         resolve_row_filters(
             _orders(),
             Server(server="production", type="s3"),
             Run.create_run(),
-            "id IN (SELECT content FROM read_text('s3://bucket/orders/x.txt?s3_endpoint=internal.example'))",
+            predicate,
             None,
             untrusted_contract=True,
         )

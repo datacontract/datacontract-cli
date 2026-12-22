@@ -279,7 +279,7 @@ def test_keys_in_a_contract_are_escaped_for_the_template_step():
 def test_a_relationship_is_data_in_the_test_arguments(source_name, target, table):
     """dbt runs `to` as an expression when it looks like a call on one line, and otherwise renders it as text,
     and renders `field` like any other test argument."""
-    column = 'env_var("DB_PASSWORD")'
+    column = "env_var('DB_PASSWORD')"
     prop = _escaped_property(SchemaProperty(name="customer_id", relationships=[Relationship(to=f"{table}.{column}")]))
     arguments = field_to_data_tests(prop, source_name=source_name)[0]["relationships"]["arguments"]
     calls = mock.Mock()
