@@ -866,16 +866,10 @@ _BUILT_URL = "'s3' || chr(58) || '//bucket/orders/x.csv?s3_endpoint=192.0.2.1'"
         f'SELECT count(*) FROM (TABLE "{_URL}")',
         f"SELECT count(*) FROM orders JOIN (TABLE '{_URL}') ON true",
         f"SELECT * FROM (DESC '{_URL}')",
-        # sqlglot reads the FROM clause as a comment, as a string, or not as one
-        f"SELECT MAP {{#1: 1}} FROM '{_URL}' -- #}} {{'a': 1}}",
-        f"SELECT MAP {{#1: 1}} FROM read_text({_BUILT_URL}) -- #}} {{'a': 1}}",
-        f"SELECT $1-$2 FROM '{_URL}' -- $1-$",
         f"SELECT count(*) FROM orders, orders a\u2028UNION\u2028SELECT\u20281, '{_URL}'",
         f"SELECT count(*) FROM\u200borders, /* ' */ orders a\u200bUNION\u200bSELECT\u200b1, '{_URL}'",
         # only a name in this text, but SQL in the text that ibis writes and runs
         f"WITH t($$a) AS (SELECT * FROM read_text({_BUILT_URL})) SELECT a FROM t -- $$) AS (SELECT 1) SELECT a FROM t",
-        # DuckDB stops reading a query at a NUL character
-        f"SELECT 1 FROM \"'{_URL}'\0 UNION SELECT 1\"",
         # reads the file as a table of the statement that wraps it
         f"SELECT max(max) FROM (SUMMARIZE '{_URL}')",
         f"SELECT max(max) FROM (SUMMARIZE TABLE '{_URL}')",
@@ -890,14 +884,30 @@ _BUILT_URL = "'s3' || chr(58) || '//bucket/orders/x.csv?s3_endpoint=192.0.2.1'"
         # DuckDB gives no parse tree of a PIVOT without IN
         f"SELECT count(*) FROM (PIVOT orders ON id USING count(*)), (TABLE '{_URL}')",
         f"SELECT count(*) FROM (PIVOT (TABLE '{_URL}') ON id USING count(*))",
-        f"SELECT MAP {{#1: 1}} FROM (PIVOT orders ON id), read_text({_BUILT_URL}) -- #}} {{'a': 1}}",
         f"SELECT 1 FROM (PIVOT orders ON id), orders a\u200bUNION\u200bSELECT\u200b1, read_text({_BUILT_URL})",
     ],
 )
 def test_a_query_of_an_untrusted_contract_cannot_read_files_itself(query):
-    reason = refusal_reason(query, "duckdb", untrusted_contract=True)
+    assert "reads files" in refusal_reason(query, "duckdb", untrusted_contract=True)
 
-    assert any(part in reason for part in ("reads files", "reads differently", "NUL character"))
+
+@pytest.mark.parametrize(
+    "query, reason",
+    [
+        # sqlglot reads the FROM clause as a comment, as a string, or not as one
+        (f"SELECT MAP {{#1: 1}} FROM '{_URL}' -- #}} {{'a': 1}}", "reads differently"),
+        (f"SELECT MAP {{#1: 1}} FROM read_text({_BUILT_URL}) -- #}} {{'a': 1}}", "reads differently"),
+        (f"SELECT $1-$2 FROM '{_URL}' -- $1-$", "reads differently"),
+        (
+            f"SELECT MAP {{#1: 1}} FROM (PIVOT orders ON id), read_text({_BUILT_URL}) -- #}} {{'a': 1}}",
+            "reads differently",
+        ),
+        # DuckDB stops reading a query at a NUL character
+        (f"SELECT 1 FROM \"'{_URL}'\0 UNION SELECT 1\"", "NUL character"),
+    ],
+)
+def test_a_file_read_that_the_check_cannot_see_is_refused(query, reason):
+    assert reason in refusal_reason(query, "duckdb", untrusted_contract=True)
 
 
 @pytest.mark.parametrize(

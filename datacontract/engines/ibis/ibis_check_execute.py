@@ -1260,20 +1260,19 @@ def _check_is_one_statement(con, query: str) -> None:
 
 
 def _run_scalar(con, query: str, dialect: Optional[str]):
-    if getattr(con, "name", None) == "postgres":
+    backend = getattr(con, "name", None)
+    if backend == "postgres":  # also the backend for Redshift
         use_standard_strings(con)  # an earlier query may have called a function that changes it
+        if changes_when_ibis_writes_it(query, "redshift" if is_redshift(con) else "postgres"):
+            return _run_raw_scalar(con, query, dialect)
     try:
-        if getattr(con, "name", None) == "postgres" and changes_when_ibis_writes_it(
-            query, "redshift" if is_redshift(con) else "postgres"
-        ):
-            raise ValueError("ibis would change the meaning of the query")  # so it runs below as it is
-        if getattr(con, "name", None) in ("duckdb", "postgres"):
-            # ibis runs the query as sqlglot writes it back, which can move the end of a string: E'a\\' becomes e'a\'.
+        if backend == "duckdb":
+            # ibis describes the query as it is and as sqlglot writes it back, which can move the end of a string:
+            # E'a\\' becomes e'a\'. On Postgres, the read-only `_get_schema_using_query` prepares that rewrite.
+            _check_is_one_statement(con, query)
             _check_is_one_statement(con, sqlglot.parse_one(query, read=con.dialect).sql(con.dialect))
-        if getattr(con, "name", None) == "duckdb":
-            _check_is_one_statement(con, query)  # ibis also describes the query as it is
         expr = con.sql(query)
-        if getattr(con, "name", None) in ("duckdb", "postgres"):
+        if backend in ("duckdb", "postgres"):
             _check_is_one_statement(con, con.compile(expr))
         df = expr.execute()
         if df.empty:
@@ -1281,33 +1280,37 @@ def _run_scalar(con, query: str, dialect: Optional[str]):
         return _py(df.iloc[0, 0])
     except Exception as primary_error:
         logger.debug("con.sql failed (%s); falling back to raw_sql", primary_error)
-        _check_is_one_statement(con, query)
-        if getattr(con, "name", None) == "postgres":
-            with con.con.transaction(), con.con.cursor() as cursor:  # read-only, unlike raw_sql
-                row = cursor.execute(query).fetchone()
-            return _py(row[0]) if row else None
-        if dialect == "tsql":
-            # Rebuilt from what refusal_reason parsed: T-SQL needs no `;` between statements, so it can read several in
-            # the original text. Only for T-SQL, as elsewhere the text that sqlglot writes can hold more than it read.
-            read = sqlglot_dialect_by_name(dialect)
-            query = sqlglot.parse_one(query, read=read).sql(read)
-        cursor = con.raw_sql(query)
-        try:
-            if hasattr(cursor, "fetchone"):
-                row = cursor.fetchone()
-            else:
-                # Some backends (e.g. BigQuery) return an iterable result set
-                # (RowIterator) instead of a DBAPI cursor.
-                row = next(iter(cursor), None)
-        finally:
-            # On DuckDB, raw_sql returns the shared connection itself; closing it
-            # would tear down the connection and break every subsequent check.
-            if cursor is not getattr(con, "con", None):
-                try:
-                    cursor.close()
-                except Exception:
-                    pass
+        return _run_raw_scalar(con, query, dialect)
+
+
+def _run_raw_scalar(con, query: str, dialect: Optional[str]):
+    _check_is_one_statement(con, query)
+    if getattr(con, "name", None) == "postgres":
+        with con.con.transaction(), con.con.cursor() as cursor:  # read-only, unlike raw_sql
+            row = cursor.execute(query).fetchone()
         return _py(row[0]) if row else None
+    if dialect == "tsql":
+        # Rebuilt from what refusal_reason parsed: T-SQL needs no `;` between statements, so it can read several in
+        # the original text. Only for T-SQL, as elsewhere the text that sqlglot writes can hold more than it read.
+        read = sqlglot_dialect_by_name(dialect)
+        query = sqlglot.parse_one(query, read=read).sql(read)
+    cursor = con.raw_sql(query)
+    try:
+        if hasattr(cursor, "fetchone"):
+            row = cursor.fetchone()
+        else:
+            # Some backends (e.g. BigQuery) return an iterable result set
+            # (RowIterator) instead of a DBAPI cursor.
+            row = next(iter(cursor), None)
+    finally:
+        # On DuckDB, raw_sql returns the shared connection itself; closing it
+        # would tear down the connection and break every subsequent check.
+        if cursor is not getattr(con, "con", None):
+            try:
+                cursor.close()
+            except Exception:
+                pass
+    return _py(row[0]) if row else None
 
 
 # ---------------------------------------------------------------------------

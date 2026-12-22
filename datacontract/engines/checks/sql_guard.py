@@ -46,8 +46,8 @@ _READS_NO_FILE = (
     exp.Unnest,
 )
 
-# Postgres functions that act outside the tables a query reads. The connection of a test is read-only (`_read_only` in
-# connect.py), which stops a write to a table by any other function, but not all of these.
+# Postgres functions that act outside the tables a query reads. The connection of a test is read-only (`make_read_only`
+# in postgres_read_only.py), which stops a write to a table by any other function, but not all of these.
 _POSTGRES_FUNCTIONS = re.compile(
     r"""
     set_config                                          # changes how later queries are read
