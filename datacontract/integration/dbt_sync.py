@@ -32,7 +32,19 @@ from datacontract.engines.checks.check_spec import Comparison, Op, Threshold
 from datacontract.engines.checks.create_checks import is_percent_unit, to_threshold, unrunnable_reason
 from datacontract.engines.checks.dimensions import default_dimension
 from datacontract.export.sql_type_converter import _get_config_value, convert_to_sql_type
-from datacontract.integration.dbt_test_mapping import field_to_data_tests, get_logical_type_option
+from datacontract.integration.dbt_test_mapping import (
+    _OPENING_BRACE,
+    _PLAIN_BRANCH,
+    _for_dbt_templates,
+    _is_must_quote_name,
+    _jinja_escaped,
+    _plain_text,
+    _quoted_values,
+    _sql_string_content,
+    _template_text,
+    field_to_data_tests,
+    get_logical_type_option,
+)
 from datacontract.lint.resolve import resolve_data_contract
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.odcs import is_open_data_contract_standard
@@ -461,10 +473,15 @@ def _attach_test_config(
 
 
 def _describe_dbt_test(test: Any, field_name: Optional[str], model_name: str) -> Optional[str]:
-    """Synthesize a human-readable description for a dbt test entry.
+    """Synthesize a human-readable description for a dbt test entry, as text for dbt's template step.
 
     Similar to the check names in `datacontract/engines/checks/create_checks.py`, but for dbt.
     """
+    description = _describe_plain_dbt_test(test, _plain_text(field_name) if field_name else field_name, model_name)
+    return _template_text(description) if description else description
+
+
+def _describe_plain_dbt_test(test: Any, field_name: Optional[str], model_name: str) -> Optional[str]:
     if isinstance(test, str):
         if test == "not_null":
             return f"Check that field {field_name} has no missing values"
@@ -474,12 +491,20 @@ def _describe_dbt_test(test: Any, field_name: Optional[str], model_name: str) ->
     if isinstance(test, dict) and len(test) == 1:
         ((name, args),) = test.items()
         if name in ("not_null", "unique"):
-            return _describe_dbt_test(name, field_name, model_name)
+            return _describe_plain_dbt_test(name, field_name, model_name)
         if not isinstance(args, dict):
             return None
         args = _test_args(args)
         if name == "accepted_values":
             values = args.get("values")
+            if isinstance(values, list):
+                # As the contract has them, not as `_quoted_values` wrote them into the test.
+                values = [
+                    _plain_text(m.group(1).replace("''", "'") if (m := _PLAIN_BRANCH.search(v)) else v)
+                    if isinstance(v, str)
+                    else v
+                    for v in values
+                ]
             if isinstance(values, list) and len(values) == 1:
                 return f"Check that field {field_name} is equal to {values[0]}"
             return f"Check that field {field_name} only contains enum values {values}"
@@ -524,31 +549,6 @@ def _describe_field_bound(prop: SchemaProperty, kind: str) -> Optional[str]:
     return None
 
 
-_REL_SOURCE_RE = re.compile(r'source\(\s*"[^"]*"\s*,\s*"([^"]+)"\s*\)')
-
-
-def _rewrite_relationships_to_ref(tests: list) -> list:
-    """Rewrite the helper's `to: source(...)` to `to: ref('<table>')`.
-
-    Sync targets the user's dbt models, so `ref()` is correct. The helper is
-    shared with `export dbt`, which legitimately wants `source()`.
-    """
-    out = []
-    for t in tests:
-        if isinstance(t, dict) and "relationships" in t and isinstance(t["relationships"], dict):
-            rel = dict(t["relationships"])
-            args = dict(rel["arguments"])
-            to_value = args.get("to") or ""
-            m = _REL_SOURCE_RE.match(to_value)
-            if m:
-                args["to"] = f"ref('{m.group(1)}')"
-            rel["arguments"] = args
-            out.append({"relationships": rel})
-        else:
-            out.append(t)
-    return out
-
-
 def _slugify(value: str) -> str:
     return re.sub(r"[^a-z0-9_]", "_", value.lower()).strip("_") or "quality"
 
@@ -557,7 +557,7 @@ def _quality_label(quality: DataQuality, fallback_idx: int) -> str:
     if quality.name:
         return quality.name
     if quality.description:
-        return quality.description[:40] + "..."
+        return _template_text(_plain_text(quality.description)[:40]) + "..."
     return f"q{fallback_idx}"
 
 
@@ -581,14 +581,16 @@ class SingularTest:
 def _sql_literal(value: Any) -> str:
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
-    if isinstance(value, str):
-        standard = "'" + value.replace("'", "''") + "'"
-        if "'" not in value and "\\" not in value:
-            return standard
-        # These read a backslash as an escape, and `''` as two adjacent literals.
-        backslashed = "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
-        return f"{{% if target.type in ['bigquery', 'spark', 'databricks'] %}}{backslashed}{{% else %}}{standard}{{% endif %}}"
-    return str(value)
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, (list, dict)):
+        raise DataContractException(
+            type="dbt_sync",
+            name="generate tests",
+            reason="A quality rule or a bound compares with a list or a mapping, which has no SQL literal.",
+            engine="datacontract-cli",
+        )
+    return f"'{_sql_string_content(str(value))}'"
 
 
 def _bound_violation_predicate(quality: DataQuality) -> Optional[str]:
@@ -649,7 +651,9 @@ def _singular_tests_for_qualities(
             continue
         # Resolve the ODCS model/field placeholders to dbt constructs. `{schema}` (which the test
         # engine also resolves) has no clean dbt equivalent and is intentionally left untouched.
-        query = re.sub(r'["\']?\$?\{(model|table|object)}["\']?', model_ref, quality.query)
+        # A `{` right before a placeholder would join the Jinja block that replaces the placeholder.
+        query = re.sub(r'\{(?=[`"\']?\$?\{(model|table|object|field|column|property)})', _OPENING_BRACE, quality.query)
+        query = re.sub(r'["\']?\$?\{(model|table|object)}["\']?', lambda _: model_ref, query)
         if field is not None:
             # Backticks around the placeholder force quoting, as in `datacontract test`.
             forced = quoted_columns | {field.lower()}
@@ -699,20 +703,15 @@ def _format_dc_meta(
         block["field"] = field
     if description:
         block["description"] = description
-    return f"meta={json.dumps({META_NAMESPACE: block})}"
+    return f"meta={json.dumps({META_NAMESPACE: block})}".replace(json.dumps(_OPENING_BRACE)[1:-1], "{")
 
 
 def _model_ref(model: str, model_version: Optional[str]) -> str:
     """`{{ ref('model') }}`, or `{{ ref('model', version=N) }}` on a versioned model so the test
     hits this version's relation rather than the latest."""
     if model_version is None:
-        return f"{{{{ ref('{model}') }}}}"
-    return f"{{{{ ref('{model}', version={int(model_version)}) }}}}"
-
-
-def _is_must_quote_name(name: str) -> bool:
-    """A name no supported platform reads unquoted; reserved words and case are left to the user."""
-    return not re.fullmatch(r"[^\W\d][\w$#@]*", name)
+        return f"{{{{ ref('{_jinja_escaped(model)}') }}}}"
+    return f"{{{{ ref('{_jinja_escaped(model)}', version={int(model_version)}) }}}}"
 
 
 def _column_sql(name: str, quoted_columns: frozenset[str]) -> str:
@@ -720,11 +719,6 @@ def _column_sql(name: str, quoted_columns: frozenset[str]) -> str:
     if name.lower() not in quoted_columns and not _is_must_quote_name(name):
         return name
     return f"{{{{ adapter.quote('{_jinja_escaped(name)}') }}}}"
-
-
-def _jinja_escaped(text: str) -> str:
-    """`text` escaped for a single-quoted Jinja string literal."""
-    return text.replace("\\", "\\\\").replace("'", "\\'")
 
 
 def _build_singular_sql(
@@ -919,31 +913,34 @@ def _regex_violation_jinja(column: str, name: str, pattern: str) -> str:
 
     Unfortunately, regex syntax is one of the least-portable parts of SQL.
     """
-    escaped = pattern.replace("'", "''")
+    plain = pattern.replace("'", "''")
+    backslashed = pattern.replace("\\", "\\\\").replace("'", "\\'")
+    # Also one string where the backslash is no escape, as in MySQL's `NO_BACKSLASH_ESCAPES` mode.
+    doubled_quote = plain.replace("\\", "\\\\")
     return (
         "{% if target.type == 'bigquery' %}"
-        f"NOT REGEXP_CONTAINS(CAST({column} AS STRING), '{escaped}')"
+        f"NOT REGEXP_CONTAINS(CAST({column} AS STRING), '{backslashed}')"
         "{% elif target.type == 'snowflake' %}"
-        f"NOT REGEXP_LIKE(CAST({column} AS VARCHAR), '{escaped}')"
+        f"NOT REGEXP_LIKE(CAST({column} AS VARCHAR), '{doubled_quote}')"
         "{% elif target.type == 'oracle' %}"
-        f"NOT REGEXP_LIKE(TO_CHAR({column}), '{escaped}')"
+        f"NOT REGEXP_LIKE(TO_CHAR({column}), '{plain}')"
         "{% elif target.type in ['spark', 'databricks'] %}"
-        f"NOT (CAST({column} AS STRING) RLIKE '{escaped}')"
+        f"NOT (CAST({column} AS STRING) RLIKE '{backslashed}')"
         "{% elif target.type in ['trino', 'athena'] %}"
-        f"NOT regexp_like(CAST({column} AS VARCHAR), '{escaped}')"
+        f"NOT regexp_like(CAST({column} AS VARCHAR), '{plain}')"
         "{% elif target.type == 'mysql' %}"
-        f"NOT (CAST({column} AS CHAR) REGEXP '{escaped}')"
+        f"NOT (CAST({column} AS CHAR) REGEXP '{doubled_quote}')"
         "{% elif target.type == 'clickhouse' %}"
-        f"NOT match(CAST({column} AS String), '{escaped}')"
+        f"NOT match(CAST({column} AS String), '{doubled_quote}')"
         "{% elif target.type == 'teradata' %}"
-        f"REGEXP_SIMILAR(CAST({column} AS VARCHAR(32000)), '{escaped}') = 0"
+        f"REGEXP_SIMILAR(CAST({column} AS VARCHAR(32000)), '{plain}') = 0"
         "{% elif target.type in ['sqlserver', 'fabric', 'synapse'] %}"
         "{{ exceptions.warn("
         f"'datacontract: pattern of column {_jinja_escaped(name)} not checked, "
         "' ~ target.type ~ ' has no regex support.') }}"
         "1 = 0"
         "{% else %}"
-        f"CAST({column} AS VARCHAR) !~ '{escaped}'"
+        f"CAST({column} AS VARCHAR) !~ '{_sql_string_content(pattern)}'"
         "{% endif %}"
     )
 
@@ -964,9 +961,9 @@ def _field_bound_predicates(prop: SchemaProperty, column: str) -> list[tuple[str
     if min_length is not None or max_length is not None:
         parts: list[str] = []
         if min_length is not None:
-            parts.append(f"LENGTH({column}) < {min_length}")
+            parts.append(f"LENGTH({column}) < {_sql_literal(min_length)}")
         if max_length is not None:
-            parts.append(f"LENGTH({column}) > {max_length}")
+            parts.append(f"LENGTH({column}) > {_sql_literal(max_length)}")
         pairs.append(("length", " OR ".join(parts)))
 
     pattern = get_logical_type_option(prop, "pattern")
@@ -1186,11 +1183,9 @@ def _column_dict(
         is_primary_key=bool(prop.primaryKey),
         is_single_pk=(prop.name == single_pk_name),
         supports_constraints=False,
-        source_name=odcs.id or "_source",
         include_dbt_expectations_bounds=False,
         include_quality_rule=False,
     )
-    base = _rewrite_relationships_to_ref(base)
     tests = [
         _attach_test_config(
             test,
@@ -1226,7 +1221,7 @@ def _column_dict(
         elif none_allowed and metric == "duplicateValues":
             native, check_type = "unique", "field_duplicate_values"
         elif none_allowed and metric == "invalidValues" and valid_values and args.get("pattern") is None:
-            native = {"accepted_values": {"arguments": {"values": valid_values}}}
+            native = {"accepted_values": {"arguments": {"values": _quoted_values(valid_values)}}}
             check_type = "field_invalid_values"
         if native is not None:
             # dbt refuses two tests of one name on a column, and the YAML merge keys tests by name.
@@ -3100,6 +3095,7 @@ def generate_dbt_tests(
     contract_path = Path(contract).resolve()
     odcs = resolve_data_contract(str(contract_path), inline_references=inline_references)
     logger.info(f"Resolved contract {odcs.id}@{odcs.version} from {contract_path}")
+    odcs = _for_dbt_templates(odcs)
     dialect = _resolve_type_dialect(odcs, server)
 
     run = Run.create_run()

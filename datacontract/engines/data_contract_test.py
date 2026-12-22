@@ -31,7 +31,13 @@ from datacontract.engines.datacontract.check_that_datacontract_contains_valid_se
     check_that_datacontract_contains_valid_server_configuration,
 )
 from datacontract.engines.fastjsonschema.check_jsonschema import check_jsonschema
-from datacontract.engines.http_api import ApiSession, api_headers, confine_to_public_addresses, private_address_refusal
+from datacontract.engines.http_api import (
+    ApiSession,
+    api_headers,
+    confine_to_public_addresses,
+    limited_body,
+    private_address_refusal,
+)
 from datacontract.engines.ibis.ibis_check_execute import build_check_stubs, execute_ibis_checks, set_result
 from datacontract.lint.resolve import _SafeLoaderNoTimestamp
 from datacontract.model.exceptions import DataContractException
@@ -66,9 +72,9 @@ def execute_data_contract_test(
     if not data_contract.schema_:
         run.log_warn("The data contract declares no schema.")
         return
-    if server_name is None and data_contract.servers is not None and len(data_contract.servers) > 0:
-        server_name = data_contract.servers[0].server
     server = resolve_server(data_contract, server_name, config, run, variables)
+    if server is not None:
+        server_name = server.server
     try:
         # Leave unselected schemas untouched: their variables need not be set.
         runtime_schemas = [
@@ -121,6 +127,7 @@ def execute_data_contract_test(
             config,
             dry_run=dry_run,
             public_addresses_only=untrusted_contract and not allow_private_network,
+            limited=untrusted_contract,
         )
 
     model_filters = resolve_row_filters(data_contract, server, run, filter, filters, schema_name, untrusted_contract)
@@ -197,13 +204,22 @@ def execute_data_contract_test(
             quality_ids=quality_ids,
             tags=tags,
             config=config,
+            untrusted_contract=untrusted_contract,
         )
         return
 
     # TODO check server is supported type for nicer error messages
     # TODO check server credentials are complete for nicer error messages
     if _runs_jsonschema_checks(server, check_categories, dimensions, quality_ids):
-        check_jsonschema(run, data_contract, server, schema_name=schema_name, config=config, tags=tags)
+        check_jsonschema(
+            run,
+            data_contract,
+            server,
+            schema_name=schema_name,
+            config=config,
+            tags=tags,
+            untrusted_contract=untrusted_contract,
+        )
     # Azure Blob / ADLS Gen2 file-metadata checks (servers with format: metadata)
     if server.type == "azure" and server.format == "metadata":
         check_azure_blob_file(
@@ -287,7 +303,7 @@ def resolve_row_filters(
     if untrusted_contract:
         dialect = dialect_for_server_type(get_server_type(server))
         for name, predicate in filters.items():
-            refusal = refusal_reason(f"SELECT * FROM filtered_rows WHERE {predicate}", dialect)
+            refusal = refusal_reason(f"SELECT * FROM filtered_rows WHERE {predicate}", dialect, untrusted_contract=True)
             if refusal:
                 raise DataContractException(
                     type="lint",
@@ -350,8 +366,10 @@ def resolve_server(
     """The server a run connects to: the contract's, with overrides and variables applied.
 
     The API's guards judge this same server. Resolved in another order there, a contract could
-    fail in the guard and still run.
+    fail in the guard and still run. Without a name, that is the first server.
     """
+    if server_name is None and data_contract.servers:
+        server_name = data_contract.servers[0].server
     server = resolve_server_overrides(get_server(data_contract, server_name), config, run)
     return normalize_server_format(_resolve_server_variables(server, variables))
 
@@ -433,6 +451,7 @@ def _report_dry_run(
     quality_ids: set[str] | None = None,
     tags: set[str] | None = None,
     config: Config | None = None,
+    untrusted_contract: bool = False,
 ) -> None:
     """Report the checks a run would execute, without reading any data.
 
@@ -451,7 +470,16 @@ def _report_dry_run(
             set_result(run, spec.key, ResultEnum.skipped, "Dry run: check not executed")
 
     if _runs_jsonschema_checks(server, check_categories, dimensions, quality_ids):
-        check_jsonschema(run, data_contract, server, schema_name=schema_name, config=config, dry_run=True, tags=tags)
+        check_jsonschema(
+            run,
+            data_contract,
+            server,
+            schema_name=schema_name,
+            config=config,
+            dry_run=True,
+            tags=tags,
+            untrusted_contract=untrusted_contract,
+        )
 
     # The blob checks read file metadata to decide which checks exist at all,
     # so they cannot be planned without reading. Say so rather than reporting a
@@ -477,6 +505,7 @@ def process_api_response(
     config: Config | None = None,
     dry_run: bool = False,
     public_addresses_only: bool = False,
+    limited: bool = False,
 ):
     """Fetch the API response, or with schemas that name their `endpoint` one response per schema, and return the
     local server that reads them."""
@@ -516,7 +545,7 @@ def process_api_response(
         if public_addresses_only:
             confine_to_public_addresses(session)
         for file_name, (method, url, params, body) in requests_by_file.items():
-            content = _fetch_api_response(session, config, method, url, params, body)
+            content = _fetch_api_response(session, config, method, url, params, body, limited)
             with open(f"{tmp_dir.name}/{file_name}.json", "w", encoding="utf-8") as f:
                 f.write(content)
             run.log_info(f"Saved API response of {method} {url} to {tmp_dir.name}/{file_name}.json")
@@ -577,8 +606,19 @@ def _api_request(url: str, request: dict) -> tuple[str, str, dict, typing.Any]:
     return method, url, params, request.get("body")
 
 
-def _fetch_api_response(session: ApiSession, config: Config, method: str, url: str, params: dict, body) -> str:
-    """The response as JSON text."""
+def _fetch_api_response(
+    session: ApiSession, config: Config, method: str, url: str, params: dict, body, limited: bool = False
+) -> str:
+    """The response as JSON text. With limited, the API of a posted contract must answer within 60 seconds and 10 MB."""
+    limits = (
+        {
+            "stream": True,
+            "hooks": {"response": limited_body(10 * 1024 * 1024, 60)},
+            "timeout": (config.get_connect_timeout(), 30),
+        }
+        if limited
+        else {"timeout": (config.get_connect_timeout(), None)}
+    )
     headers = {"Accept": "application/json, application/yaml;q=0.9, */*;q=0.8", **api_headers(config)}
     # a string is the JSON text as written, anything else is converted to JSON
     if isinstance(body, str):
@@ -589,7 +629,7 @@ def _fetch_api_response(session: ApiSession, config: Config, method: str, url: s
             url,
             params=params,
             headers=headers,
-            timeout=(config.get_connect_timeout(), None),
+            **limits,
             data=body.encode() if isinstance(body, str) else None,
             json=None if isinstance(body, str) else body,
         )

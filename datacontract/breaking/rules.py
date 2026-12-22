@@ -138,17 +138,17 @@ class KeyConstraintRule(BreakingChangeRule):
             return None
         direction = _flag_direction(entry)
         schema_path = entry.path.split(".properties.", 1)[0]
-        is_composite = any(
+        key_sizes = [
             sum(
                 1
                 for prop in ((_lookup(tree, schema_path) or {}).get("properties") or {}).values()
                 if prop.get("primaryKey")
             )
-            > 1
             for tree in (before, after)
-        )
-        if is_composite and direction in (Direction.TIGHTENS, Direction.LOOSENS):
-            # A column joining or leaving a composite key changes both its not-null and the key's uniqueness.
+        ]
+        if max(key_sizes) > 1 and min(key_sizes) > 0 and direction in (Direction.TIGHTENS, Direction.LOOSENS):
+            # A column joining or leaving a composite key that stays changes both its not-null and the key's
+            # uniqueness. A key added or removed as a whole only tightens or loosens.
             direction = Direction.BOTH
         return RuleEvaluation(self.rule_id, direction, _change_message("key constraint", entry))
 
@@ -307,11 +307,9 @@ class FreshnessChangedRule(BreakingChangeRule):
             return None
         sla_path = ".".join(segments[:2])
         old_sla, new_sla = _lookup(before, sla_path) or {}, _lookup(after, sla_path) or {}
-        # datacontract test checks freshness only with a value and an element naming a model.field of the contract.
+        # datacontract test checks freshness only with a value and an element naming one field, nested or not.
         was_checked, is_checked = (
-            sla.get("value") is not None
-            and str(sla.get("element") or "").count(".") == 1
-            and str(sla["element"]).split(".")[0] in (tree.get("schema") or {})
+            sla.get("value") is not None and _names_one_field(str(sla.get("element") or ""), tree)
             for sla, tree in ((old_sla, before), (new_sla, after))
         )
         field = segments[2] if len(segments) > 2 else None
@@ -508,6 +506,12 @@ def _name_at(nodes: list, text: str) -> str:
 
 def _is_schema_property_path(segments: list[str]) -> bool:
     return len(segments) >= 3 and segments[0] == "schema" and segments[-2] == "properties"
+
+
+def _names_one_field(element: str, tree: dict) -> bool:
+    """Whether a service level element names one field of the contract, read like sla_element_path does."""
+    schema_name, *field = element.split(".")
+    return "," not in element and field != [] and "" not in field and schema_name in (tree.get("schema") or {})
 
 
 def _flag_direction(entry: ChangelogEntry) -> Direction:

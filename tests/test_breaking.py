@@ -366,6 +366,42 @@ def _keyed(*names):
             id="freshness-element-resolved",
         ),
         pytest.param(
+            _contract(sla=_freshness(1, element="orders.audit.updated_at")),
+            _contract(sla=_freshness(48, element="orders.audit.updated_at")),
+            {Direction.LOOSENS},
+            id="nested-freshness-longer",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1, element="orders.audit.updated_at")),
+            _contract(),
+            {Direction.LOOSENS},
+            id="nested-freshness-removed",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1)),
+            _contract(sla=_freshness(1, element="orders.audit.updated_at")),
+            {Direction.BOTH},
+            id="freshness-moved-to-nested-field",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1, element="orders.audit.updated_at, orders.audit.created_at")),
+            _contract(sla=_freshness(48, element="orders.audit.updated_at, orders.audit.created_at")),
+            set(),
+            id="freshness-several-elements-unchecked",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1, element="orders..updated_at")),
+            _contract(sla=_freshness(48, element="orders..updated_at")),
+            set(),
+            id="freshness-empty-name-unchecked",
+        ),
+        pytest.param(
+            _contract(sla=_freshness(1, element="orders")),
+            _contract(sla=_freshness(48, element="orders")),
+            set(),
+            id="freshness-schema-only-unchecked",
+        ),
+        pytest.param(
             _contract(sla=[{"property": "latency", "value": "1s"}]),
             _contract(sla=[{"property": "latency", "value": "5s"}]),
             set(),
@@ -646,6 +682,8 @@ def _keyed(*names):
             set(),
             id="same-date-bound",
         ),
+        pytest.param(_contract(_keyed()), _contract(_keyed("a", "b")), {Direction.TIGHTENS}, id="composite-key-added"),
+        pytest.param(_contract(_keyed("a", "b")), _contract(_keyed()), {Direction.LOOSENS}, id="composite-key-removed"),
         pytest.param(_contract(), _contract(_quality(mustBe=5, severity="warning")), set(), id="warning-rule"),
         pytest.param(
             _contract(_quality(mustBeLessThan=10, severity="warning")),

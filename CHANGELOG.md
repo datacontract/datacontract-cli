@@ -6,54 +6,108 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-
 ### Added
 - `datacontract test` reads BigQuery `INTERVAL` columns when `DATACONTRACT_BIGQUERY_INTERVAL_PRECISION` is set
+
+### Security
+- `datacontract export dbt-models` and `dbt-sources` write contract text so that dbt does not run it as template code
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` write a value that looks like a call of `env_var`, `ref`, `var`, `source` or `doc` so that dbt does not run it in a test
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` escape the values of an `enum` custom property written as a JSON string for dbt's template step
+- `datacontract dbt sync` refuses a list or a mapping as a value it writes into a test's SQL, and writes length bounds as literals
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` write the target of a relationship test as data, so a table or column name cannot run in dbt
+- `datacontract dbt sync` escapes backslashes in test values and patterns for every dbt target that reads them as escapes, and refuses them for unknown targets
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` escape allowed values and patterns for the SQL strings dbt tests write them into, and `export dbt-models` accepts only numbers as bounds
+- `datacontract export dbt-models` and `dbt-sources` quote column names that dbt would otherwise write into a test's SQL as they are, as `dbt sync` does
+- `datacontract export dbt-sources` refuses a `'` or `\` in the contract id and schema names
+- `datacontract export excel` writes contract text that starts with `=`, such as a description, as text instead of a formula that runs when the workbook is opened
+- `datacontract export sql` escapes backslashes in Databricks comments, and `export sql` and `sql-query` in BigQuery and ClickHouse names
+- `datacontract export sql` refuses a `physicalType` with a comma outside of brackets
+- `datacontract export protobuf` writes every line of a description as a comment, refuses names that are not Protobuf identifiers and enum numbers that are not integers, and writes enum values as identifiers
+- `datacontract export avro-idl` keeps `*/` in a description from ending its comment, refuses record and field names that are not identifiers (a record name may include a namespace), and keeps only the words and dashes of the contract name in the protocol name
+- `datacontract test` ignores a class that the Iceberg catalog names for pyiceberg to import, such as in `py-io-impl` or `auth`, unless the configuration names it
+- `datacontract api` validates the JSON data of a posted contract without generating code from the contract
+- A Data Contract Specification contract read from a URL no longer reads local files through a `$ref`
+- The Entropy Data API key is no longer sent to a plain `http` URL unless `ENTROPY_DATA_HOST` is one
+- `datacontract export sql` refuses a `physicalType` with a line break or anything else that is not part of a type (#1952)
+- Names with a line break or another control character are refused by `datacontract export sql` and `sql-query`, and in Databricks, BigQuery and ClickHouse struct types (#1952)
+- Errors that offer `--debug` for the full traceback are printed to stderr instead of stdout (#1952)
+- `datacontract api`:
+  - applies its checks for untrusted contracts to the first server when a contract lists several and the request names none
+  - refuses a `datacontract-exasol-fingerprint` that is not a hexadecimal fingerprint, as does `datacontract test`
+  - checks the `location` of `s3`, `gcs` and `azure` servers with each schema name filled in, and refuses a `?` or `#` in an `s3` or `gcs` location
+  - refuses an `@` in an `azure` location other than after a container name, and takes the storage account only from a host of Azure storage, as either sent its Azure login to another host
+  - removes the AWS keys of the server's environment from DuckDB's settings before quality rules run
+  - gives each test a DuckDB temporary directory of its own, instead of the `.tmp` shared by all requests
+  - refuses the `datacontract-iceberg-s3-endpoint` header, which redirected where the operator's catalog reads table metadata
+  - reads a posted contract for its checks the way the test does, so a `$ref` to a local file is not opened, and refuses a contract those checks cannot read
+- Quality rule queries with `TRANSFORM … USING`, with a block comment that contains `/*`, with a comment that ends in a backslash on Spark, Databricks and Hive, or that the parser of the server's dialect fails on are refused
+- Quality rule queries on DuckDB that read its settings or load the AWS login (`current_setting`, `duckdb_settings`, `load_aws_credentials`) are refused
+- `datacontract api` refuses quality rule queries and row filters on DuckDB that read files themselves, with a function such as `read_text` or with a URL named as a table
+
+### Fixed
+- `datacontract breaking` grades a composite primary key added or removed as a whole as tightening or loosening, not both
+- `datacontract breaking` grades changes to a freshness service level on a field inside a struct, such as `orders.audit.updated_at`, like one on a top-level column, instead of reporting them as info
+- `datacontract import sql` takes the description and tags of each table from its own `CREATE TABLE` statement, instead of giving every table those of the first statement in the file that had them (#1894 @keithSchumacher)
+
+## [1.3.0] - 2026-12-18
+
+**Before you upgrade:** this release has breaking changes, mostly for `datacontract api`. Look for the entries marked **breaking**.
+
+### Added
+- BigQuery table functions can be imported with `datacontract import bigquery --table-valued-function` or `--include-table-valued-functions`, tested with `datacontract test`, and exported with `datacontract export bigquery` and `export sql` (#1855 @congd123)
+- `datacontract test` on an `athena` server reads Iceberg tables at a tag, branch, or snapshot ID set with `DATACONTRACT_ATHENA_REF` (#1882 @JdataNich)
+- `datacontract test` against Excel workbooks reads a sheet only down to the first empty row of its table when the schema sets the `xlsxStopAtEmpty` custom property (#1891 @nicolehazel)
 
 ### Changed
 - `datacontract api` requires an API key
   - **breaking:** the server does not start unless `DATACONTRACT_CLI_API_KEY` is set, and every request needs the `x-api-key` header
-- `datacontract test --publish` includes skipped checks in the published test results (needs Entropy Data 2.1.0 or later)
-- `datacontract test` reports a check that did not run as an error (exit code 1) instead of a warning (#1877 @SreeramaYeshwanthGowd)
+- `datacontract test`:
+  - **breaking:** applies new keys to the checks of `exclusiveMinimum`, `exclusiveMaximum`, and of a schema-level `duplicateValues` rule (#1876 @SreeramaYeshwanthGowd)
+  - **breaking:** reports a check that did not run as an error (exit code 1) instead of a warning (#1877 @SreeramaYeshwanthGowd)
+  - `--publish` includes skipped checks in the published test results (needs Entropy Data 2.1.0 or later)
 
 ### Security
-- `datacontract test` no longer runs SQL placed in the schema names, property names, types, file paths or encoding of a contract for JSON, CSV, Parquet and Delta files (@SreeramaYeshwanthGowd)
-- `datacontract test` refuses quality rule queries that write from within a `SELECT`, and DuckDB functions that run SQL given as text
-- `datacontract test` on MySQL no longer takes connection options from the host or database name of a contract
-- `datacontract api` refuses `s3`, `gcs` and `azure` servers whose `location` is not a URL of that storage, such as a local path (@SreeramaYeshwanthGowd)
-- **breaking:** `datacontract api` tests `iceberg` servers only in the catalog set in `DATACONTRACT_ICEBERG_CATALOG_URL` on the server (@SreeramaYeshwanthGowd)
-- `datacontract api` keeps its credential and local file guards when a header replaces an unset variable of the contract
-- `datacontract api` confines quality rules on `iceberg`, `kafka` and `duckdb` servers to their own data (@SreeramaYeshwanthGowd)
-- `datacontract api` accepts only Microsoft ODBC drivers for SQL Server from a contract or header
-- `datacontract api` refuses row filters that are not read-only
-- **breaking:** `datacontract api` refuses an `s3` server whose `endpointUrl` is not Amazon S3 or Google Cloud Storage, unless the server runs with `--allow-private-network`
-- **breaking:** `datacontract api` refuses `hana` servers while `DATACONTRACT_HANA_PASSWORD` is set on the server; send the credentials as request headers
-- `datacontract api` uses its SQL Server service principal, Azure CLI or Windows login only for the host set in `DATACONTRACT_SQLSERVER_HOST` on the server (@eugen-goebel)
-- `datacontract api` uses its AWS identity on Redshift only for the host set in `DATACONTRACT_REDSHIFT_HOST` on the server
-- `datacontract api` no longer sends its schema registry password to a registry named in a request header
-- `datacontract api` sends its Azure login only to Azure storage hosts
-- `datacontract api` no longer reads local files referenced with `$ref` in a Data Contract Specification contract
-- `datacontract api` refuses a `schema` URL on a private network address for `/lint`, unless the server runs with `--allow-private-network`
-- `datacontract test` no longer runs SQL placed in the table, schema or project names of a contract when it reads column types
-- `datacontract test` refuses BigQuery table function arguments that add a statement
-- `datacontract import csv` no longer runs SQL placed in the file name or column names
-- `datacontract export html` no longer links URLs that run code, such as `javascript:`
+
+This release is stricter about the content of data contracts. We recommend upgrading, especially if you run `datacontract api`, use `datacontract edit`, or process contracts from others. See the advisories [GHSA-f7p6-qh95-gmqm](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-f7p6-qh95-gmqm), [GHSA-cj9c-63j6-pfj5](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-cj9c-63j6-pfj5), [GHSA-gjmw-vj82-94f9](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-gjmw-vj82-94f9) and [GHSA-hg25-rhcw-hqcm](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-hg25-rhcw-hqcm).
+
+- `datacontract api`:
+  - **breaking:** tests `s3` servers only on Amazon S3 and Google Cloud Storage; any other `endpointUrl` needs `--allow-private-network`
+  - **breaking:** tests `iceberg` servers only in the catalog set in `DATACONTRACT_ICEBERG_CATALOG_URL` on the server (@SreeramaYeshwanthGowd)
+  - **breaking:** takes the credentials of `hana` servers from the request headers, and refuses these servers while `DATACONTRACT_HANA_PASSWORD` is set on the server
+  - **breaking:** uses its own SQL Server login only for the host set in `DATACONTRACT_SQLSERVER_HOST`, and its AWS identity on Redshift only for the host set in `DATACONTRACT_REDSHIFT_HOST` (@eugen-goebel)
+  - uses its Azure login only for Azure storage hosts, and its schema registry password only for the registry set on the server
+  - requires a URL of the storage as `location` of `s3`, `gcs` and `azure` servers, and a Microsoft ODBC driver for SQL Server (@SreeramaYeshwanthGowd)
+  - confines quality rules on `iceberg`, `kafka` and `duckdb` servers to their own data, and requires read-only row filters (@SreeramaYeshwanthGowd)
+  - checks a server with the request headers and variables already applied
+  - reads a `schema` URL of `POST /lint` only from public addresses, unless the server runs with `--allow-private-network`, and refuses a `$ref` to a local file in a Data Contract Specification contract
+  - limits a `schema` of `POST /lint` to 30 seconds and 2 MB of download and 5 seconds of validation, and the response of an `api` server to 60 seconds and 10 MB
+- `datacontract edit` opens the editor through a link with a token; the address without the token does not work
+- `datacontract test`:
+  - treats the names, types, file paths and connection values of a contract as data in the SQL it builds (@SreeramaYeshwanthGowd)
+  - refuses quality rule queries with a nested write, and DuckDB functions that take SQL as text
+- `datacontract export`:
+  - `sql`, `sql-query` and `dbt-staging-sql` quote names that are not plain identifiers, and `sql` refuses a `physicalType` that is not a single type
+  - `pydantic-model` and `sqlalchemy` rename names that are not Python identifiers and keep the original as alias or column name; `spark` renames such schema names
+  - `go` writes every line of a description as a comment, and refuses names that are not Go identifiers
+  - `html` writes `#` for `javascript:`, `data:` and `vbscript:` links
+- **breaking:** JSON Schema validation resolves `$ref` only within the schema document
+- `datacontract dbt sync` writes `{{`, `{%` and `{#` in a contract as literal text
+- `datacontract import csv` quotes the file name and column names
 
 ### Fixed
-- `datacontract test` reads CSV and Parquet columns whose names differ from the contract only in case, instead of passing every check on empty columns (#1875 @SreeramaYeshwanthGowd)
-- `datacontract test` on MySQL sends the columns, filters and aggregates of a check to MySQL instead of copying the whole table into DuckDB (#1602)
-- `datacontract test --server all` checks every configured server (#1879)
-- `datacontract breaking` grades changes to tables and columns named `quality`, `relationships`, `required` or `physicalName` like any other table or column, instead of missing them or failing (#1878 @SreeramaYeshwanthGowd)
+- `datacontract test`:
+  - reads CSV and Parquet columns whose names differ from the contract only in case, instead of passing every check on empty columns (#1875 @SreeramaYeshwanthGowd)
+  - `--server all` checks every configured server (#1879 @Sqhao-O @SreeramaYeshwanthGowd)
+  - gives each check its own result when several rules make the same kind of check (#1876 @SreeramaYeshwanthGowd)
+  - on MySQL sends the columns, filters and aggregates of a check to MySQL instead of copying the whole table into DuckDB (#1602 @eswolinsky3241 @Krrishkumar125)
 - `datacontract test` and `datacontract export sodacl` read a server `format` in any case, such as `CSV`, like its lower-case spelling (#1877 @SreeramaYeshwanthGowd)
+- `datacontract breaking` grades changes to tables and columns named `quality`, `relationships`, `required` or `physicalName` like any other table or column, instead of missing them or failing (#1878 @SreeramaYeshwanthGowd)
 - `datacontract import databricks` writes `physicalType: view` for views, materialized views and metric views, instead of `table` (#1895 @keithSchumacher)
-- `datacontract test` gives each check its own result when several rules make the same kind of check (#1876 @SreeramaYeshwanthGowd)
-  - **breaking:** this applies new keys to the checks of `exclusiveMinimum`, `exclusiveMaximum`, and of a schema-level `duplicateValues` rule
+- `datacontract export dbt-models` and `dbt-sources` no longer emit a broken type test for a property without a type (#1147)
 
 ## [1.2.12] - 2026-12-03
 
 ### Added
-- `datacontract test` on an `athena` server reads Iceberg tables at a tag, branch, or snapshot ID set with `DATACONTRACT_ATHENA_REF` (#1882)
-- BigQuery table functions can be imported with `datacontract import bigquery --table-valued-function` or `--include-table-valued-functions`, tested with `datacontract test`, and exported with `datacontract export bigquery` and `export sql` (#1855)
 - `datacontract export protobuf` keeps the field numbers set with the `protoFieldNumber` custom property of a field
 - `datacontract import protobuf` keeps the field numbers in the `protoFieldNumber` custom property, so the protobuf export reproduces them
 - `datacontract breaking --output-format json|yaml`: print compatibility results as JSON or YAML to process them with other tools
@@ -62,7 +116,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract import odata` imports singletons (selected with `--resource`), foreign-key relationships, and complex, collection and enum fields (#1842 @jahlen)
 - `datacontract import` commands that produce `examples` accept `--no-examples` to leave them out (#1843)
 - `datacontract test` against Databricks requests the OAuth scopes set in `DATACONTRACT_DATABRICKS_SCOPES` for a service principal or profile, so it works with an OAuth secret limited to `sql`
-- `datacontract test` against Excel workbooks reads a sheet only down to the first empty row of its table when the schema sets the `xlsxStopAtEmpty` custom property
 
 ### Changed
 - `datacontract test --tag` also selects the schema and quality checks of a schema or property with a matching tag

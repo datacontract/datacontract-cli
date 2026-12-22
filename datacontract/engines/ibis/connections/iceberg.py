@@ -107,6 +107,9 @@ def load_iceberg_catalog(server: Server, config: Config | None = None) -> Catalo
     """Open the server's REST catalog with pyiceberg."""
     try:
         from pyiceberg.catalog import load_catalog
+        from pyiceberg.catalog.rest import RestCatalog
+        from pyiceberg.utils.config import Config as PyIcebergConfig
+        from pyiceberg.utils.config import merge_config
     except ImportError as e:
         raise DataContractException(
             type="iceberg-connection",
@@ -135,7 +138,34 @@ def load_iceberg_catalog(server: Server, config: Config | None = None) -> Catalo
         region = properties.get("client.region") or properties.get("rest.signing-region")
         if region:
             properties.setdefault("s3.region", region)
-    return load_catalog(name, **properties)
+
+    # pyiceberg imports and calls the class that `auth` or a property ending in `impl` names, such as `py-io-impl` for
+    # the FileIO of a table. A REST catalog sets such properties in its config, and any catalog in the metadata and
+    # config of its tables, so only the ones of the configuration apply.
+    def names_a_class(key: str) -> bool:
+        return key == "auth" or key.endswith("impl")
+
+    # pyiceberg's own configuration, merged in as load_catalog does, may name classes too.
+    conf = merge_config(PyIcebergConfig().get_catalog_config(name) or {}, properties)
+    configured = {key: value for key, value in conf.items() if names_a_class(key)}
+
+    def pinned(values) -> dict:
+        return {**{key: value for key, value in (values or {}).items() if not names_a_class(key)}, **configured}
+
+    if str(conf.get("type")).lower() == "rest":
+
+        class ConfiguredRestCatalog(RestCatalog):
+            # A RestCatalog builds its HTTP session, and with it the auth manager, right after reading its config.
+            def _fetch_config(self) -> None:
+                super()._fetch_config()
+                self.properties = pinned(self.properties)
+
+        catalog = ConfiguredRestCatalog(name, **conf)
+    else:
+        catalog = load_catalog(name, **properties)
+    load_file_io = catalog._load_file_io
+    catalog._load_file_io = lambda properties=None, location=None: load_file_io(pinned(properties), location)
+    return catalog
 
 
 def table_identifier(server: Server, table_name: str, config: Config | None = None) -> str:

@@ -1,3 +1,5 @@
+import json
+import re
 from typing import List, Optional, Union
 
 import yaml
@@ -5,7 +7,16 @@ from open_data_contract_standard.model import Description, OpenDataContractStand
 
 from datacontract.export.exporter import Exporter, _check_schema_name_for_export
 from datacontract.export.sql_type_converter import convert_to_sql_type
-from datacontract.integration.dbt_test_mapping import field_to_data_tests
+from datacontract.integration.dbt_test_mapping import (
+    _column_argument,
+    _for_dbt_templates,
+    _is_must_quote_name,
+    _plain_text,
+    field_to_data_tests,
+)
+from datacontract.model.exceptions import DataContractException
+
+_DBT_BARE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 def _get_description_str(description: Union[str, Description, None]) -> Optional[str]:
@@ -55,6 +66,7 @@ def _get_server_by_name(data_contract: OpenDataContractStandard, name: str):
 
 
 def to_dbt_models_yaml(odcs: OpenDataContractStandard, server: str = None) -> str:
+    odcs = _for_dbt_templates(odcs)
     dbt = {
         "version": 2,
         "models": [],
@@ -72,20 +84,34 @@ def to_dbt_models_yaml(odcs: OpenDataContractStandard, server: str = None) -> st
 
 
 def to_dbt_staging_sql(odcs: OpenDataContractStandard, model_name: str, model_value: SchemaObject) -> str:
-    contract_id = odcs.id
+    contract_id = json.dumps(odcs.id, ensure_ascii=False)
+    source_model = json.dumps(model_name, ensure_ascii=False)
     columns = []
     if model_value.properties:
         for prop in model_value.properties:
-            # TODO escape SQL reserved key words, probably dependent on server type
-            columns.append(prop.name)
+            column = prop.name
+            if not _DBT_BARE_IDENTIFIER.fullmatch(column):
+                column = f"{{{{ adapter.quote({json.dumps(column, ensure_ascii=False)}) }}}}"
+            columns.append(column)
     return f"""
     select
         {", ".join(columns)}
-    from {{{{ source('{contract_id}', '{model_name}') }}}}
+    from {{{{ source({contract_id}, {source_model}) }}}}
 """
 
 
 def to_dbt_sources_yaml(odcs: OpenDataContractStandard, server: str = None):
+    names = [("contract id", odcs.id)] + [("schema name", schema_obj.name) for schema_obj in odcs.schema_ or []]
+    for kind, name in names:
+        if name and ("'" in name or "\\" in name):
+            raise DataContractException(
+                type="dbt",
+                name="export dbt-sources",
+                reason=f"The {kind} {name!r} has a ' or a \\, which dbt writes into the source() call of its "
+                "tests as it is.",
+                engine="datacontract-cli",
+            )
+    odcs = _for_dbt_templates(odcs)
     source = {"name": odcs.id}
     dbt = {
         "version": 2,
@@ -164,7 +190,11 @@ def _to_dbt_model(
     if len(primary_key_columns) > 1:
         # Multiple columns: use dbt_utils.unique_combination_of_columns
         dbt_model["data_tests"] = [
-            {"dbt_utils.unique_combination_of_columns": {"arguments": {"combination_of_columns": primary_key_columns}}}
+            {
+                "dbt_utils.unique_combination_of_columns": {
+                    "arguments": {"combination_of_columns": [_column_argument(c) for c in primary_key_columns]}
+                }
+            }
         ]
 
     columns = _to_columns(
@@ -221,20 +251,15 @@ def _to_column(
     is_single_pk: bool = False,
 ) -> dict:
     column = {"name": prop.name}
+    # dbt writes a column name into its generic tests as it is, unless the column is quoted.
+    if _is_must_quote_name(_plain_text(prop.name)):
+        column["quote"] = True
     adapter_type = adapter_type or "snowflake"
     dbt_type = convert_to_sql_type(prop, adapter_type)
 
     column["data_tests"] = []
     if dbt_type is not None:
         column["data_type"] = dbt_type
-    else:
-        column["data_tests"].append(
-            {
-                "dbt_expectations.dbt_expectations.expect_column_values_to_be_of_type": {
-                    "arguments": {"column_type": dbt_type}
-                }
-            }
-        )
     if prop.description is not None:
         column["description"] = prop.description.strip().replace("\n", " ")
 

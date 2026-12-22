@@ -4,12 +4,11 @@ on:
   schedule:
     - cron: '0 9 * * 1' # every Monday at 9am UTC
   workflow_dispatch:
-  pull_request_target:
+  # Only removes labels, never checks out or runs the PR's code.
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
     types: [synchronize]
 
-permissions:
-  pull-requests: write
-  issues: write
+permissions: {}
 
 jobs:
   # Immediately drop the 'stale' and 'waiting-for-response' labels when new commits
@@ -29,6 +28,9 @@ jobs:
   stale:
     if: github.event_name != 'pull_request_target'
     runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: write
+      issues: write
     steps:
       - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
         with:

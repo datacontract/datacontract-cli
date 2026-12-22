@@ -1,3 +1,4 @@
+import json
 from unittest.mock import MagicMock, patch
 
 from open_data_contract_standard.model import OpenDataContractStandard
@@ -43,6 +44,43 @@ def test_lint_custom_schema():
     run = data_contract.lint()
 
     assert_dcs_deprecation_is_the_only_warning(run)
+
+
+def test_lint_custom_schema_resolves_same_document_references(tmp_path):
+    schema = tmp_path / "schema.json"
+    schema.write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "$defs": {"draftStatus": {"const": "draft"}},
+                "properties": {"status": {"$ref": "#/$defs/draftStatus"}},
+            }
+        )
+    )
+
+    run = DataContract(data_contract_file="fixtures/lint/valid.odcs.yaml", schema_location=str(schema)).lint()
+
+    assert run.result == "passed"
+
+
+def test_lint_custom_schema_does_not_read_external_references(tmp_path):
+    secret = tmp_path / "internal.json"
+    secret.write_text(json.dumps({"credential": "private-schema-value"}))
+    schema = tmp_path / "schema.json"
+    schema.write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "$ref": f"{secret.as_uri()}#/missing",
+            }
+        )
+    )
+
+    run = DataContract(data_contract_file="fixtures/lint/valid.odcs.yaml", schema_location=str(schema)).lint()
+
+    assert run.result == "error"
+    assert run.checks[0].reason == "JSON Schema references must resolve within the schema document."
+    assert "private-schema-value" not in run.model_dump_json()
 
 
 def test_lint_extra_top_level_field_rejected_without_custom_schema():

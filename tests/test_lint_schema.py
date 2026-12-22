@@ -2,11 +2,13 @@ import json
 from importlib import resources
 
 import pytest
+import requests
 import responses
 from jsonschema import validators
 from responses import matchers
 
 from datacontract.data_contract import DataContract
+from datacontract.engines.http_api import BodyLimitExceeded, limited_body
 from datacontract.lint import schema
 from datacontract.lint.resolve import ODCS_SCHEMA_VERSIONS
 from datacontract.lint.schema import fetch_schema
@@ -92,3 +94,40 @@ def test_bundled_odcs_schema_is_valid_against_its_metaschema(version):
     bundled_schema = fetch_schema(resources.files("datacontract").joinpath("schemas", f"odcs-{version}.schema.json"))
 
     validators.validator_for(bundled_schema).check_schema(bundled_schema)
+
+
+@responses.activate
+def test_a_limited_schema_download_stops_at_2_mb():
+    responses.get("https://example.com/schema.json", body=b" " * (2 * 1024 * 1024 + 1))
+
+    with pytest.raises(DataContractException, match="the response is larger than 2 MB"):
+        fetch_schema("https://example.com/schema.json", limited=True)
+
+
+@responses.activate
+def test_a_limited_schema_download_also_counts_the_body_of_a_redirect():
+    responses.get(
+        "https://example.com/schema.json",
+        status=302,
+        headers={"Location": "https://example.com/other.json"},
+        body=b" " * (2 * 1024 * 1024 + 1),
+    )
+    responses.get("https://example.com/other.json", json={"type": "object"})
+
+    with pytest.raises(DataContractException, match="the response is larger than 2 MB"):
+        fetch_schema("https://example.com/schema.json", limited=True)
+
+
+@responses.activate
+def test_a_limited_schema_download_reads_a_schema_within_the_limits():
+    responses.get("https://example.com/schema.json", json={"type": "object"})
+
+    assert fetch_schema("https://example.com/schema.json", limited=True) == {"type": "object"}
+
+
+@responses.activate
+def test_a_body_that_takes_too_long_is_stopped():
+    responses.get("https://example.com/schema.json", json={"type": "object"})
+
+    with pytest.raises(BodyLimitExceeded, match="took longer than -1 seconds"):
+        requests.get("https://example.com/schema.json", stream=True, hooks={"response": limited_body(1024, -1)})

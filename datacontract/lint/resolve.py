@@ -2,6 +2,8 @@ import importlib.resources as resources
 import json
 import logging
 import re
+import subprocess
+import sys
 import time
 import typing
 from pathlib import Path
@@ -13,6 +15,8 @@ from jsonschema import validators
 from jsonschema.exceptions import best_match
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaProperty, Team
 from pydantic import BaseModel, ConfigDict
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
 from datacontract.config import Config
 from datacontract.config.variables import contains_variables
@@ -632,7 +636,7 @@ def _build_request(
         API key (that endpoint is API-key only). Only these two types name
         concepts by IRI; everything else is an address.
     """
-    from datacontract.integration.entropy_data import _get_host, is_platform_url
+    from datacontract.integration.entropy_data import _get_host, _origin, is_platform_url
 
     # An untrusted caller may set the host per request (API header); definitions are
     # then still resolved against the platform as the environment sees it, or the guard would be the caller's.
@@ -646,7 +650,7 @@ def _build_request(
     if configured_host_only:
         on_entropy_data_host = is_platform_url(direct_url, None)
     else:
-        on_entropy_data_host = _hosts_match(direct_url, configured_host)
+        on_entropy_data_host = _origin(direct_url) == _origin(configured_host)
     if on_entropy_data_host:
         api_key = _api_key_for(direct_url, config, configured_host_only)
         if api_key is not None:
@@ -696,7 +700,7 @@ def _api_key_for(target_url: str, config: "Config | None", configured_host_only:
     from datacontract.integration.entropy_data import (
         _get_api_key_or_none,
         _get_host,
-        _host_and_port,
+        _origin,
         is_entropy_data_domain,
     )
 
@@ -710,12 +714,12 @@ def _api_key_for(target_url: str, config: "Config | None", configured_host_only:
         request_key is not None
         and request_key != server_key
         and (
-            _host_and_port(target_url) == _host_and_port(request_host)
+            _origin(target_url) == _origin(request_host)
             or (is_entropy_data_domain(target_url) and is_entropy_data_domain(request_host))
         )
     ):
         return request_key
-    if server_key is not None and _host_and_port(target_url) == _host_and_port(_get_host(None)):
+    if server_key is not None and _origin(target_url) == _origin(_get_host(None)):
         return server_key
     return None
 
@@ -741,11 +745,6 @@ def _apply_definition_to_property(prop: SchemaProperty, definition: SchemaProper
         if field in author_set:
             continue
         setattr(prop, field, getattr(definition, field))
-
-
-def _hosts_match(url: str, host: str) -> bool:
-    """True when both URLs have the same netloc (host + port if specified)."""
-    return urlparse(url).netloc == urlparse(host).netloc
 
 
 def _host_mismatch_hint(url: str, configured_host: str) -> str | None:
@@ -875,15 +874,19 @@ def _resolve_data_contract_from_str(
     logger.warning(dcs_deprecation)
     from datacontract.imports.dcs_importer import convert_dcs_to_odcs, parse_dcs_from_dict
 
-    if configured_host_only and _references_a_file(yaml_dict):
+    read_remotely = base_location is not None and re.match(r"(?!file:)[a-zA-Z][\w+.-]*://", base_location) is not None
+    dcs = parse_dcs_from_dict(yaml_dict)
+    # The parsed contract, as YAML can spell a `$ref` in ways, such as `!!binary`, that the parser turns into text.
+    if (configured_host_only or read_remotely) and _references_a_file(dcs.model_dump()):
         raise DataContractException(
             type="schema",
             result=ResultEnum.failed,
             name="Resolve $ref",
-            reason="A $ref to a local file is not read from a posted data contract.",
+            reason="A $ref to a local file is not read from a posted data contract."
+            if configured_host_only
+            else f"A $ref to a local file is not read from a data contract read from '{base_location}'.",
             engine="datacontract-cli",
         )
-    dcs = parse_dcs_from_dict(yaml_dict)
     odcs = convert_dcs_to_odcs(dcs)
     if inline_references:
         inline_definitions_into_data_contract(
@@ -991,6 +994,20 @@ def _ignored_fields(value, model: type[BaseModel], path: str) -> list[tuple[str,
     return ignored
 
 
+_UNTRUSTED_SCHEMA_SECONDS = 5
+
+_VALIDATE_AND_DISCARD = """
+import json, sys
+from jsonschema import validators
+from referencing import Registry
+schema, document = json.load(sys.stdin)
+validator_cls = validators.validator_for(schema)
+validator_cls.check_schema(schema)
+for _ in validator_cls(schema=schema, registry=Registry()).iter_errors(document):
+    pass
+"""
+
+
 def _validate_json_schema(
     yaml_str,
     schema_location: str | Path = None,
@@ -1005,8 +1022,33 @@ def _validate_json_schema(
     # An untrusted caller (the API server) names the schema URL, so the server's API key must not fetch it: the
     # validation errors would hand the caller pieces of whatever platform document that URL returns.
     schema = fetch_schema(
-        schema_location, config, send_api_key=not configured_host_only, public_addresses_only=public_schema_only
+        schema_location,
+        config,
+        send_api_key=not configured_host_only,
+        public_addresses_only=public_schema_only,
+        limited=configured_host_only,
     )
+    if custom_schema and configured_host_only:
+        # The caller wrote this schema, and a regex or a chain of references in it can run for hours while holding
+        # the interpreter lock. A thread cannot be stopped, so a process that can be killed validates first; only a
+        # schema that finishes there is validated again here for its errors.
+        try:
+            subprocess.run(
+                [sys.executable, "-c", _VALIDATE_AND_DISCARD],
+                input=json.dumps([schema, yaml_str], default=str),
+                text=True,
+                capture_output=True,
+                timeout=_UNTRUSTED_SCHEMA_SECONDS,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise DataContractException(
+                type="lint",
+                name="Check that data contract YAML is valid",
+                reason=f"The schema did not finish validating the data contract in {_UNTRUSTED_SCHEMA_SECONDS} seconds.",
+                engine="datacontract-cli",
+                result=ResultEnum.error,
+                original_exception=e,
+            ) from e
     if not custom_schema:
         # unevaluatedProperties slows jsonschema down exponentially with nesting; _ignored_fields covers it.
         schema = json.loads(
@@ -1015,9 +1057,21 @@ def _validate_json_schema(
     validator_cls = validators.validator_for(schema)
     if custom_schema:
         validator_cls.check_schema(schema)  # the bundled schemas are checked by the tests
-    validator = validator_cls(schema=schema)
-    # jsonschema can report the same error once per schema branch; keep one.
-    errors = {(error.json_path, error.message): error for error in validator.iter_errors(yaml_str)}.values()
+    # jsonschema adds the root schema to this empty registry, preserving same-document references. The registry's
+    # default retriever refuses every other URI instead of handing nested references to urllib.
+    validator = validator_cls(schema=schema, registry=Registry())
+    try:
+        # jsonschema can report the same error once per schema branch; keep one.
+        errors = {(error.json_path, error.message): error for error in validator.iter_errors(yaml_str)}.values()
+    except Unresolvable as e:
+        raise DataContractException(
+            type="lint",
+            name="Resolve JSON Schema reference",
+            reason="JSON Schema references must resolve within the schema document.",
+            engine="datacontract-cli",
+            result=ResultEnum.error,
+            original_exception=e,
+        ) from e
     errors = sorted(errors, key=lambda error: list(error.path))
     # A ${VAR} in an enum field is checked once it resolves; so is the object whose schema branch it selects.
     deferred = [error for error in errors if error.validator == "enum" and contains_variables(error.instance)]
