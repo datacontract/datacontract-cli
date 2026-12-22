@@ -228,6 +228,8 @@ def no_access(monkeypatch):
         ("databricks", "SELECT reflect('java.lang.System', 'getenv', 'TOKEN')"),
         ("databricks", "SELECT secret('scope', 'key')"),
         ("hive", "SELECT java_method('java.lang.System', 'getenv', 'TOKEN')"),
+        ("hive", "SELECT get_splits('SELECT id FROM orders', 1)"),
+        ("impala", "SELECT ai_generate_text_default(note) FROM orders"),
         ("dataframe", "SELECT reflect('java.lang.System', 'getenv', 'TOKEN')"),
         ("snowflake", "SELECT SYSTEM$CANCEL_ALL_QUERIES(1234)"),
     ],

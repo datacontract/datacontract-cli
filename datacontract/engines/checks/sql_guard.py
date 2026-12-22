@@ -73,7 +73,7 @@ _POSTGRES_FUNCTIONS = re.compile(
 _SPARK_FUNCTIONS = re.compile(
     r"""
     reflect2? | try_reflect | java_method | remote_query | http_request | read_(kafka|kinesis|pubsub|pulsar)
-    | in_file | secret | try_secret | list_secrets
+    | get_splits | get_llap_splits | get_sql_schema | ai_generate_text(_default)? | in_file | secret | try_secret | list_secrets
     """,
     re.VERBOSE,
 )
