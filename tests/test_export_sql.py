@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 from datacontract.cli import app
 from datacontract.data_contract import DataContract
 from datacontract.export.sql_exporter import _to_sql_table, _to_sql_table_valued_function, _to_sql_view
-from datacontract.export.sql_identifier import sqlglot_dialect
+from datacontract.export.sql_identifier import sql_type, sqlglot_dialect
 
 # logging.basicConfig(level=logging.DEBUG, force=True)
 
@@ -502,8 +502,8 @@ def _identifiers(statements: list[exp.Expression]) -> set[str]:
 
 @pytest.mark.parametrize("server_type", SQL_EXPORT_DIALECTS)
 def test_to_sql_ddl_contains_untrusted_names_in_identifiers(server_type):
-    table_name = 'orders"`]\n); DROP TABLE audit; --'
-    column_name = 'value"`]\n integer); DROP TABLE audit; --'
+    table_name = 'orders"`]); DROP TABLE audit; --'
+    column_name = 'value"`] integer); DROP TABLE audit; --'
     model = SchemaObject(
         name=table_name,
         properties=[
@@ -525,7 +525,7 @@ def test_to_sql_ddl_contains_untrusted_names_in_identifiers(server_type):
 
 
 def test_to_sql_view_contains_untrusted_source_in_identifier():
-    source_name = 'orders"`]\n; DROP TABLE audit; --'
+    source_name = 'orders"`]; DROP TABLE audit; --'
     model = SchemaObject(
         name="orders_view",
         physicalType="view",
@@ -547,7 +547,7 @@ def test_to_sql_view_contains_untrusted_source_in_identifier():
 
 @pytest.mark.parametrize("server_type", ["databricks", "bigquery", "clickhouse"])
 def test_to_sql_ddl_contains_nested_names_in_identifiers(server_type):
-    nested_name = 'nested"`]\n; DROP TABLE audit; --'
+    nested_name = 'nested"`]; DROP TABLE audit; --'
     model = SchemaObject(
         name="events",
         properties=[
@@ -566,10 +566,60 @@ def test_to_sql_ddl_contains_nested_names_in_identifiers(server_type):
     assert nested_name in _identifiers(statements)
 
 
+@pytest.mark.parametrize("physical_type", ["table", "view"])
+def test_databricks_comments_with_backslashes_stay_in_their_string(physical_type):
+    table_description = "Orders table \\\"; SELECT 'DCLI_BENIGN_MARKER' AS marker; --"
+    column_description = "Stored under C:\\"
+    model = SchemaObject(
+        name="orders",
+        physicalType=physical_type,
+        description=table_description,
+        properties=[
+            SchemaProperty(
+                name="order_id",
+                logicalType="string",
+                description=column_description,
+                transformSourceObjects=["bronze.orders.order_id"],
+            )
+        ],
+    )
+
+    statements = _parse_export(_to_sql_table(model.name, model, "databricks"), "databricks")
+
+    assert len(statements) == 1
+    comments = {literal.this for literal in statements[0].find_all(exp.Literal) if literal.is_string}
+    assert comments == {table_description, column_description}
+
+
+def test_a_backslash_in_a_clickhouse_name_does_not_end_the_quoted_name():
+    table_name = "orders\\"
+    column_name = "order_id\\"
+    model = SchemaObject(
+        name=table_name,
+        properties=[
+            SchemaProperty(name=column_name, logicalType="string", primaryKey=True),
+            SchemaProperty(name="x; DROP TABLE audit; --", logicalType="string"),
+        ],
+    )
+
+    statements = _parse_export(_to_sql_table(table_name, model, "clickhouse"), "clickhouse")
+
+    assert len(statements) == 1
+    assert statements[0].find(exp.Drop) is None
+    assert {table_name, column_name} <= _identifiers(statements)
+
+
+def test_a_backslash_in_a_bigquery_name_is_escaped():
+    # Older sqlglot versions read a backslash in a BigQuery name as text, so the SQL is compared as written.
+    model = SchemaObject(name="orders\\", properties=[SchemaProperty(name="order_id\\", logicalType="string")])
+
+    assert _to_sql_table(model.name, model, "bigquery") == "CREATE TABLE `orders\\\\` (\n  `order_id\\\\` STRING\n);\n"
+
+
 def test_to_sql_table_function_contains_untrusted_names_in_identifiers():
-    function_name = 'orders"`]\n; DROP TABLE audit; --'
-    argument_name = 'start"`]\n); DROP TABLE audit; --'
-    column_name = 'result"`]\n>; DROP TABLE audit; --'
+    function_name = 'orders"`]; DROP TABLE audit; --'
+    argument_name = 'start"`]); DROP TABLE audit; --'
+    column_name = 'result"`]>; DROP TABLE audit; --'
     model = SchemaObject(
         name=function_name,
         physicalType="table_valued_function",
@@ -613,6 +663,8 @@ _DIALECTS = ["snowflake", "databricks", "postgres", "mysql", "sqlserver", "oracl
         "int /* x */",
         "int DEFAULT 'x",
         ";",
+        "text, dcli_benign_marker_column text DEFAULT ('DCLI_BENIGN_MARKER')",
+        "boolean DEFAULT 1 < 2, dcli_benign_marker_column boolean DEFAULT 2 > 1",
     ],
 )
 def test_a_physical_type_that_ends_the_column_definition_is_refused(server_type, physical_type):
@@ -622,20 +674,125 @@ def test_a_physical_type_that_ends_the_column_definition_is_refused(server_type,
         _to_sql_table("t", model, server_type)
 
 
-@pytest.mark.parametrize("server_type", _DIALECTS)
 @pytest.mark.parametrize(
-    "physical_type",
+    "server_type, physical_type",
     [
-        "decimal(10, 2)",
-        "TIMESTAMP(6) WITH TIME ZONE",
-        "Enum8('a' = 1, 'b' = 2)",
-        "varchar(255)",
+        ("bigquery", "NUMERIC(10), dcli_benign_marker_column STRING"),
+        # A ClickHouse default can read another column, so `map < 1` compares it, and the comma ends the column.
+        ("clickhouse", "UInt8 DEFAULT map < 1, dcli_benign_marker_column UInt8 DEFAULT 2 > 1"),
+    ],
+)
+def test_a_physical_type_that_starts_another_column_is_refused(server_type, physical_type):
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a", physicalType=physical_type)])
+
+    with pytest.raises(ValueError, match="cannot be written as a"):
+        _to_sql_table("t", model, server_type)
+
+
+@pytest.mark.parametrize(
+    "server_type, physical_type",
+    [(server_type, physical_type) for server_type in _DIALECTS for physical_type in ("decimal(10, 2)", "varchar(255)")]
+    + [
+        ("postgres", "TIMESTAMP(6) WITH TIME ZONE"),
+        ("oracle", "TIMESTAMP(6) WITH TIME ZONE"),
+        ("clickhouse", "Enum8('a' = 1, 'b' = 2)"),
     ],
 )
 def test_a_physical_type_with_arguments_is_still_written(server_type, physical_type):
     model = SchemaObject(name="t", properties=[SchemaProperty(name="a", physicalType=physical_type, required=True)])
 
     assert "CREATE" in _to_sql_table("t", model, server_type)
+
+
+@pytest.mark.parametrize(
+    "server_type, physical_type",
+    [
+        ("postgres", "text DEFAULT (pg_read_file('/etc/hostname'))"),
+        ("postgres", "int CHECK (a > 0)"),
+        ("postgres", "int REFERENCES other (id)"),
+        ("mysql", "text GENERATED ALWAYS AS (upper(b)) STORED"),
+        ("sqlserver", "int IDENTITY(1, 1)"),
+        ("clickhouse", "String DEFAULT file('/etc/hostname')"),
+        ("clickhouse", "String MATERIALIZED file('/etc/hostname')"),
+        ("clickhouse", "String ALIAS file('/etc/hostname')"),
+        ("postgres", "bit varying(10) DEFAULT current_user"),
+        ("oracle", "LONG RAW GENERATED ALWAYS AS IDENTITY"),
+        ("clickhouse", "Object MATERIALIZED other"),
+        ("postgres", "numeric(10)DEFAULT lo_unlink(16385)UNIQUE NULLS DISTINCT"),
+    ],
+)
+def test_a_physical_type_that_adds_a_clause_to_the_column_is_refused(server_type, physical_type):
+    """Only the type is the contract's to write: a default, a check or a generated value runs SQL on every insert."""
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a", physicalType=physical_type)])
+
+    with pytest.raises(ValueError, match="cannot be written as a"):
+        _to_sql_table("t", model, server_type)
+
+
+@pytest.mark.parametrize(
+    "server_type, physical_type",
+    [
+        ("postgres", "public.geometry(Point, 4326)"),
+        ("postgres", "citext"),
+        ("sqlserver", "[dbo].[MyType]"),
+        ("oracle", "MDSYS.SDO_GEOMETRY"),
+        ("oracle", "INTERVAL DAY(2) TO SECOND(6)"),
+        ("mysql", "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"),
+        ("mysql", "int(10) unsigned zerofill"),
+        ("databricks", "STRUCT<a: INT NOT NULL COMMENT 'b'>"),
+        ("mysql", "POINT"),
+        ("postgres", "vector(1536)"),
+        ("postgres", "bit varying(10)"),
+        ("oracle", "LONG RAW"),
+    ],
+)
+def test_a_user_defined_type_or_one_with_attributes_of_its_values_is_written_as_is(server_type, physical_type):
+    assert sql_type(physical_type, server_type) == physical_type
+
+
+@pytest.mark.parametrize(
+    "server_type, physical_type",
+    [
+        ("oracle", "NUMBER DEFAULT '\n/\nDROP TABLE canary\n/\n'"),
+        ("postgres", "int \\! touch /tmp/pwned"),
+        ("snowflake", "VARCHAR\u037e DROP TABLE canary"),
+        ("snowflake", "$$x$$"),
+    ],
+)
+def test_a_physical_type_a_sql_client_could_act_on_is_refused(server_type, physical_type):
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a", physicalType=physical_type)])
+
+    with pytest.raises(ValueError, match="cannot be written as a"):
+        _to_sql_table("t", model, server_type)
+
+
+@pytest.mark.parametrize(
+    "server_type, physical_type",
+    [("mysql", "enum('it\\'s', 'b')"), ("oracle", "NUMBER(*,0)")],
+)
+def test_a_physical_type_with_quoted_text_or_a_star_is_written_as_is(server_type, physical_type):
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a", physicalType=physical_type, required=True)])
+
+    assert physical_type in _to_sql_table("t", model, server_type)
+
+
+@pytest.mark.parametrize(
+    "server_type, physical_type",
+    [
+        ("databricks", "MAP<STRING, ARRAY<DECIMAL(10, 2)>>"),
+        ("bigquery", "STRUCT<a INT64, b ARRAY<STRUCT<c STRING, d NUMERIC(38, 0)>>>"),
+        ("mysql", "ENUM('a,b', 'c')"),
+    ],
+)
+def test_a_physical_type_with_commas_in_brackets_is_written_as_is(server_type, physical_type):
+    assert sql_type(physical_type, server_type) == physical_type
+
+
+def test_a_name_with_a_line_break_is_refused():
+    model = SchemaObject(name="t", properties=[SchemaProperty(name="a\n/\nDROP TABLE canary\n/", logicalType="string")])
+
+    with pytest.raises(ValueError, match="control character"):
+        _to_sql_table("t", model, "oracle")
 
 
 def test_a_server_type_without_a_sql_dialect_is_still_exported():

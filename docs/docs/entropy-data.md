@@ -30,7 +30,7 @@ The same `--publish` option is available on [`ci`](./commands/ci.md) and [`dbt s
 
 ## Self-hosted deployments
 
-The API key is only ever sent to Entropy Data: to `entropy-data.com` and its subdomains, or to the host set in `ENTROPY_DATA_HOST`. A contract URL or `--publish` URL on any other host is contacted without the key, so that a third party serving a data contract never receives it. If you run Entropy Data on your own domain, set the host so that contract URLs and `--publish` are authenticated:
+The API key is only ever sent to Entropy Data: over `https` to `entropy-data.com` and its subdomains, or to the host set in `ENTROPY_DATA_HOST` with the same scheme and port. A contract URL or `--publish` URL on any other host is contacted without the key, so that a third party serving a data contract never receives it. If you run Entropy Data on your own domain, set the host so that contract URLs and `--publish` are authenticated:
 
 ```bash
 export ENTROPY_DATA_HOST=https://entropy.internal.example

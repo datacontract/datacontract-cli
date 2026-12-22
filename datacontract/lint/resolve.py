@@ -636,7 +636,7 @@ def _build_request(
         API key (that endpoint is API-key only). Only these two types name
         concepts by IRI; everything else is an address.
     """
-    from datacontract.integration.entropy_data import _get_host, is_platform_url
+    from datacontract.integration.entropy_data import _get_host, _origin, is_platform_url
 
     # An untrusted caller may set the host per request (API header); definitions are
     # then still resolved against the platform as the environment sees it, or the guard would be the caller's.
@@ -650,7 +650,7 @@ def _build_request(
     if configured_host_only:
         on_entropy_data_host = is_platform_url(direct_url, None)
     else:
-        on_entropy_data_host = _hosts_match(direct_url, configured_host)
+        on_entropy_data_host = _origin(direct_url) == _origin(configured_host)
     if on_entropy_data_host:
         api_key = _api_key_for(direct_url, config, configured_host_only)
         if api_key is not None:
@@ -700,7 +700,7 @@ def _api_key_for(target_url: str, config: "Config | None", configured_host_only:
     from datacontract.integration.entropy_data import (
         _get_api_key_or_none,
         _get_host,
-        _host_and_port,
+        _origin,
         is_entropy_data_domain,
     )
 
@@ -714,12 +714,12 @@ def _api_key_for(target_url: str, config: "Config | None", configured_host_only:
         request_key is not None
         and request_key != server_key
         and (
-            _host_and_port(target_url) == _host_and_port(request_host)
+            _origin(target_url) == _origin(request_host)
             or (is_entropy_data_domain(target_url) and is_entropy_data_domain(request_host))
         )
     ):
         return request_key
-    if server_key is not None and _host_and_port(target_url) == _host_and_port(_get_host(None)):
+    if server_key is not None and _origin(target_url) == _origin(_get_host(None)):
         return server_key
     return None
 
@@ -745,11 +745,6 @@ def _apply_definition_to_property(prop: SchemaProperty, definition: SchemaProper
         if field in author_set:
             continue
         setattr(prop, field, getattr(definition, field))
-
-
-def _hosts_match(url: str, host: str) -> bool:
-    """True when both URLs have the same netloc (host + port if specified)."""
-    return urlparse(url).netloc == urlparse(host).netloc
 
 
 def _host_mismatch_hint(url: str, configured_host: str) -> str | None:
@@ -879,15 +874,19 @@ def _resolve_data_contract_from_str(
     logger.warning(dcs_deprecation)
     from datacontract.imports.dcs_importer import convert_dcs_to_odcs, parse_dcs_from_dict
 
-    if configured_host_only and _references_a_file(yaml_dict):
+    read_remotely = base_location is not None and re.match(r"(?!file:)[a-zA-Z][\w+.-]*://", base_location) is not None
+    dcs = parse_dcs_from_dict(yaml_dict)
+    # The parsed contract, as YAML can spell a `$ref` in ways, such as `!!binary`, that the parser turns into text.
+    if (configured_host_only or read_remotely) and _references_a_file(dcs.model_dump()):
         raise DataContractException(
             type="schema",
             result=ResultEnum.failed,
             name="Resolve $ref",
-            reason="A $ref to a local file is not read from a posted data contract.",
+            reason="A $ref to a local file is not read from a posted data contract."
+            if configured_host_only
+            else f"A $ref to a local file is not read from a data contract read from '{base_location}'.",
             engine="datacontract-cli",
         )
-    dcs = parse_dcs_from_dict(yaml_dict)
     odcs = convert_dcs_to_odcs(dcs)
     if inline_references:
         inline_definitions_into_data_contract(

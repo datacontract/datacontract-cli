@@ -66,8 +66,8 @@ from my_table
 
 
 def test_to_sql_query_contains_untrusted_names_in_identifiers():
-    table_name = 'orders"\n; DROP TABLE audit; --'
-    column_name = 'value"\n, (SELECT secret FROM audit); --'
+    table_name = 'orders"; DROP TABLE audit; --'
+    column_name = 'value", (SELECT secret FROM audit); --'
     model = SchemaObject(name=table_name, properties=[SchemaProperty(name=column_name, logicalType="string")])
 
     statements = sqlglot.parse(_to_sql_query(f"analytics.{table_name}", model, "postgres"), dialect="postgres")

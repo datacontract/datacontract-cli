@@ -150,11 +150,11 @@ Without the variable, `datacontract api` exits with an error. If you start the a
 
 A data contract carries SQL and names the hosts to connect to, so a contract that arrives over HTTP is treated as untrusted input, even when the caller has the API key:
 
-- a `quality.type: sql` rule must be a **read-only query** — DDL, DML, `COPY`, `ATTACH` and the like are reported as a failed check instead of being executed; a row filter sent with the request must be read-only as well;
+- a `quality.type: sql` rule must be a **read-only query** — DDL, DML, `COPY`, `ATTACH` and the like are reported as a failed check instead of being executed; a row filter sent with the request must be read-only as well; on the file server types, both read the tables of the contract only, not files by themselves (`read_text`, `read_csv`, a URL named as a table);
 - a credential held in the server's environment is **never sent to a host the contract names** (see [Configuration](./configuration.md)), nor to one a request header names, such as `datacontract-snowflake-host` or `datacontract-kafka-schema-registry-url`. For `hana`, `kafka` and `api` servers nothing pins the host, so send their credentials as request headers;
 - the same holds for the **server's own login**: an Azure CLI or Windows login on SQL Server and the AWS identity on Redshift are used only for the host set on the server (`DATACONTRACT_SQLSERVER_HOST`, `DATACONTRACT_REDSHIFT_HOST`), and a header can neither select them nor choose the Redshift user they log in as;
 - options that name a **file on the server's disk** or the **server's own identity**, such as `datacontract-snowflake-private-key-file` or `datacontract-snowflake-workload-identity-provider`, are refused as headers; send the key itself instead of its path (e.g. `datacontract-snowflake-private-key`);
-- an `iceberg` server is tested only in the **catalog the operator sets in `DATACONTRACT_ICEBERG_CATALOG_URL`** on the server: the `catalogUrl` of the contract is not used, and headers that set the catalog's URL, type or properties are refused;
+- an `iceberg` server is tested only in the **catalog the operator sets in `DATACONTRACT_ICEBERG_CATALOG_URL`** on the server: the `catalogUrl` of the contract is not used, and headers that set the catalog's URL, type, properties or S3 endpoint are refused;
 - a SQL Server `driver` from the contract or a header must be a Microsoft `ODBC Driver <version> for SQL Server`;
 - a `publish_url` may only point at the **Entropy Data platform or the host set via `ENTROPY_DATA_HOST`** on the server — per-request `entropy-data-host` headers do not widen this, and other hosts are refused;
 - `authoritativeDefinitions` are **only resolved against the Entropy Data platform or the host set via `ENTROPY_DATA_HOST`** on the server — per-request `entropy-data-host` headers do not widen this; a URL on any other host, or a reference to a local file, is refused, and a failed lookup reports only the URL, never what the host answered. An API key goes only to the host it belongs to — the server's `ENTROPY_DATA_API_KEY` to exactly `ENTROPY_DATA_HOST`, an `entropy-data-api-key` sent to `/test` to that request's `entropy-data-host`, with all Entropy Data domains counting as one host;
@@ -163,7 +163,7 @@ A data contract carries SQL and names the hosts to connect to, so a contract tha
 - the `endpointUrl` of an `s3` server must be **Amazon S3 or Google Cloud Storage**, as any other endpoint may lead into the server's own network;
 - a Data Contract Specification `$ref` to a **local file** is refused;
 - a `${VAR}` reference in the contract resolves **only from the variables the operator allow-listed**, so a posted contract cannot read the server's environment;
-- for a file-based server type (`s3`, `gcs`, `azure`), the `location` must be a **URL of that storage** (for `azure`, on a Microsoft host), and the DuckDB connection is **confined to the data locations the contract declares**;
+- for a file-based server type (`s3`, `gcs`, `azure`), the `location` must be a **URL of that storage** (for `azure`, on a Microsoft host; for `s3` and `gcs`, without `?` or `#`), also with each schema name filled in for `{model}`, and the DuckDB connection is **confined to the data locations the contract declares**;
 - for `iceberg`, `kafka` and `mysql`, the DuckDB connection **cannot read files or reach other hosts** once the data is loaded or attached.
 
 If the deployment serves its own files on purpose — the data mounted next to the API in the same container, say — allow it explicitly:

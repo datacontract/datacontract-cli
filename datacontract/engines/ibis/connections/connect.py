@@ -975,6 +975,14 @@ def _connect_exasol(ibis, server: Server, config: Config):
     # pyexasol takes the certificate policy as a host suffix: `host/<sha256>` pins the
     # certificate, `host/nocertcheck` skips verification.
     if fingerprint := config.get_exasol_fingerprint():
+        # pyexasol reads a comma in the host as another host, which would get the login too.
+        if not re.fullmatch(r"[0-9A-Fa-f]+", fingerprint):
+            raise DataContractException(
+                type="exasol-connection",
+                name="invalid_fingerprint",
+                reason="DATACONTRACT_EXASOL_FINGERPRINT must be the hexadecimal fingerprint of the certificate.",
+                engine="datacontract-cli",
+            )
         host = f"{host}/{fingerprint}"
     elif not config.get_exasol_validate_certificate():
         host = f"{host}/nocertcheck"

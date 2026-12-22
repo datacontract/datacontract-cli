@@ -1,11 +1,13 @@
+import pytest
 import yaml
 from datacontract_specification.model import DataContractSpecification
-from open_data_contract_standard.model import OpenDataContractStandard
+from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty
 from typer.testing import CliRunner
 
 from datacontract.cli import app
 from datacontract.export.dbt_exporter import to_dbt_sources_yaml
 from datacontract.imports.dcs_importer import convert_dcs_to_odcs
+from datacontract.model.exceptions import DataContractException
 
 # logging.basicConfig(level=logging.DEBUG, force=True)
 
@@ -158,3 +160,25 @@ sources:
     result = to_dbt_sources_yaml(odcs, "production")
 
     assert yaml.safe_load(result) == yaml.safe_load(expected_dbt_model)
+
+
+@pytest.mark.parametrize(
+    "contract_id, schema_name, refused",
+    [
+        ("orders','x')~env_var('DB_PASSWORD')~source('orders", "orders", "contract id"),
+        ("orders", "orders\\", "schema name"),
+    ],
+)
+def test_names_dbt_writes_into_the_source_call_of_its_tests_are_refused(contract_id, schema_name, refused):
+    """dbt writes the source and table name into a `source('…', '…')` call of each source test as they are."""
+    odcs = OpenDataContractStandard(
+        apiVersion="v3.0.2",
+        kind="DataContract",
+        id=contract_id,
+        version="1.0.0",
+        status="active",
+        schema=[SchemaObject(name=schema_name, properties=[SchemaProperty(name="id", required=True)])],
+    )
+
+    with pytest.raises(DataContractException, match=refused):
+        to_dbt_sources_yaml(odcs)
