@@ -1,4 +1,5 @@
 import json
+import os
 from unittest.mock import patch
 
 import pytest
@@ -1164,6 +1165,28 @@ def test_test_endpoint_blocks_snowflake_host_header_despite_pinned_account(monke
     )
     assert response.status_code == 422
     assert header.upper().replace("-", "_") in response.json()["detail"]
+
+
+def test_test_endpoint_does_not_connect_to_a_snowflake_host_of_the_caller(monkeypatch):
+    """The caller brings a login of their own, so no credential of the server is at stake, but its files are."""
+    for name in [name for name in os.environ if name.startswith("DATACONTRACT_SNOWFLAKE_")]:
+        monkeypatch.delenv(name)
+
+    with patch("ibis.snowflake.connect") as connect:
+        response = client.post(
+            "/test?server=production",
+            content=_SNOWFLAKE_CONTRACT,
+            headers={
+                "Content-Type": "application/yaml",
+                "datacontract-snowflake-username": "caller",
+                "datacontract-snowflake-password": "caller-secret",
+                "datacontract-snowflake-host": "203.0.113.5",
+            },
+        )
+
+    assert connect.call_args_list == []
+    assert response.json()["result"] == "failed"
+    assert "host_not_allowed" in [check["name"] for check in response.json()["checks"]]
 
 
 @pytest.mark.parametrize(

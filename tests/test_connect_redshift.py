@@ -70,6 +70,13 @@ def test_password_authentication(env, captured_connect):
     assert captured_connect["client_encoding"] == "utf8"
 
 
+def test_the_connection_is_read_only(env, captured_connect):
+    env.setenv("DATACONTRACT_REDSHIFT_USERNAME", "awsuser")
+    env.setenv("DATACONTRACT_REDSHIFT_PASSWORD", "mysecret")
+
+    assert connect_ibis(Run.create_run(), None, _server()).con.read_only is True
+
+
 def test_iam_authentication_uses_temporary_credentials(env, captured_connect):
     env.setenv("DATACONTRACT_REDSHIFT_AUTHENTICATION", "iam")
     client = MagicMock()

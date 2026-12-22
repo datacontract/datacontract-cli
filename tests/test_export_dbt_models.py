@@ -10,6 +10,7 @@ from open_data_contract_standard.model import (
     Description,
     EnumValue,
     OpenDataContractStandard,
+    Relationship,
     SchemaObject,
     SchemaProperty,
     Server,
@@ -18,7 +19,8 @@ from open_data_contract_standard.model import (
 from typer.testing import CliRunner
 
 from datacontract.cli import app
-from datacontract.export.dbt_exporter import to_dbt_models_yaml, to_dbt_sources_yaml
+from datacontract.export.dbt_exporter import to_dbt_models_yaml, to_dbt_sources_yaml, to_dbt_staging_sql
+from datacontract.model.exceptions import DataContractException
 
 # logging.basicConfig(level=logging.DEBUG, force=True)
 
@@ -434,3 +436,46 @@ def test_names_dbt_would_write_unquoted_into_test_sql_are_quoted():
     assert [jinja2.Template(c).render(adapter=adapter) for c in combination["combination_of_columns"]] == [
         f'"{name}"' for name in names
     ]
+
+
+@pytest.mark.parametrize(
+    "prop, export",
+    [
+        (SchemaProperty(name='id" IS NOT NULL) t; DROP TABLE customers; --'), to_dbt_models_yaml),
+        (SchemaProperty(name="id` IS NOT NULL) t; DROP TABLE customers; --"), to_dbt_models_yaml),
+        (SchemaProperty(name="id] IS NOT NULL) t; DROP TABLE customers; --"), to_dbt_models_yaml),
+        (SchemaProperty(name="id\\"), to_dbt_models_yaml),
+        (
+            SchemaProperty(name='id" IS NOT NULL) t; DROP TABLE customers; --'),
+            lambda odcs: to_dbt_staging_sql(odcs, "orders", odcs.schema_[0]),
+        ),
+    ],
+)
+def test_a_column_name_that_dbt_may_not_keep_quoted_is_refused(prop, export):
+    """Many dbt adapter versions write a name into `adapter.quote`'s quotes as it is."""
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        id="orders",
+        version="1.0.0",
+        status="active",
+        schema=[SchemaObject(name="orders", physicalType="table", properties=[SchemaProperty(name="id"), prop])],
+    )
+
+    with pytest.raises(DataContractException, match="may write into its SQL as it is"):
+        export(contract)
+
+
+def test_a_relationship_target_column_that_dbt_may_not_keep_quoted_is_refused():
+    prop = SchemaProperty(name="customer_id", relationships=[Relationship(to='customers.id" IS NULL; --')])
+    contract = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        id="orders",
+        version="1.0.0",
+        status="active",
+        schema=[SchemaObject(name="orders", physicalType="table", properties=[prop])],
+    )
+
+    with pytest.raises(DataContractException, match="may write into its SQL as it is"):
+        to_dbt_models_yaml(contract)

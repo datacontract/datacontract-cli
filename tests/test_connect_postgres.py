@@ -5,6 +5,7 @@ which kwargs the dispatch passes for a given set of env vars.
 """
 
 import os
+from unittest.mock import MagicMock
 
 import ibis
 import pytest
@@ -32,7 +33,7 @@ def captured_connect(monkeypatch):
 
     def fake_connect(**kwargs):
         calls.update(kwargs)
-        return "connection"
+        return MagicMock()
 
     monkeypatch.setattr(ibis.postgres, "connect", fake_connect)
     return calls
@@ -65,6 +66,10 @@ def test_server_details_come_from_the_contract_by_default(env, captured_connect)
         "schema": "contract_schema",
         "connect_timeout": 30,
     }
+
+
+def test_the_connection_is_read_only(env, captured_connect):
+    assert _connect().con.read_only is True
 
 
 def test_connect_timeout_is_configurable(env, captured_connect):
