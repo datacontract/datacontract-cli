@@ -684,6 +684,36 @@ def _keyed(*names):
         ),
         pytest.param(_contract(_keyed()), _contract(_keyed("a", "b")), {Direction.TIGHTENS}, id="composite-key-added"),
         pytest.param(_contract(_keyed("a", "b")), _contract(_keyed()), {Direction.LOOSENS}, id="composite-key-removed"),
+        pytest.param(
+            _contract(_orders(logicalType="number", logicalTypeOptions={"minimum": 0})),
+            _contract(_orders(logicalType="number", logicalTypeOptions={"exclusiveMinimum": float("-inf")})),
+            {Direction.LOOSENS},
+            id="minimum-replaced-by-infinite-exclusive",
+        ),
+        pytest.param(
+            _contract(_orders(logicalType="number", logicalTypeOptions={"maximum": 0})),
+            _contract(_orders(logicalType="number", logicalTypeOptions={"exclusiveMaximum": float("inf")})),
+            {Direction.LOOSENS},
+            id="maximum-replaced-by-infinite-exclusive",
+        ),
+        pytest.param(
+            _contract(_orders(logicalTypeOptions={"minimum": 0})),
+            _contract(_orders(logicalTypeOptions={"exclusiveMinimum": float("inf")})),
+            {Direction.TIGHTENS},
+            id="integer-minimum-replaced-by-infinite-exclusive",
+        ),
+        pytest.param(
+            _contract(_orders(logicalType="number", logicalTypeOptions={"minimum": float("-inf")})),
+            _contract(_orders(logicalType="number")),
+            set(),
+            id="infinite-minimum-removed",
+        ),
+        pytest.param(
+            _contract(_orders(logicalType="number", logicalTypeOptions={"minimum": float("-inf")})),
+            _contract(_orders(logicalType="number", logicalTypeOptions={"minimum": 0})),
+            {Direction.TIGHTENS},
+            id="infinite-minimum-raised",
+        ),
         pytest.param(_contract(), _contract(_quality(mustBe=5, severity="warning")), set(), id="warning-rule"),
         pytest.param(
             _contract(_quality(mustBeLessThan=10, severity="warning")),
