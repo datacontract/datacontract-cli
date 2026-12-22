@@ -8,10 +8,10 @@ from open_data_contract_standard.model import Description, OpenDataContractStand
 from datacontract.export.exporter import Exporter, _check_schema_name_for_export
 from datacontract.export.sql_type_converter import convert_to_sql_type
 from datacontract.integration.dbt_test_mapping import (
+    _check_quotable,
     _column_argument,
     _for_dbt_templates,
     _is_must_quote_name,
-    _plain_text,
     field_to_data_tests,
 )
 from datacontract.model.exceptions import DataContractException
@@ -91,6 +91,7 @@ def to_dbt_staging_sql(odcs: OpenDataContractStandard, model_name: str, model_va
         for prop in model_value.properties:
             column = prop.name
             if not _DBT_BARE_IDENTIFIER.fullmatch(column):
+                _check_quotable(column)
                 column = f"{{{{ adapter.quote({json.dumps(column, ensure_ascii=False)}) }}}}"
             columns.append(column)
     return f"""
@@ -252,7 +253,7 @@ def _to_column(
 ) -> dict:
     column = {"name": prop.name}
     # dbt writes a column name into its generic tests as it is, unless the column is quoted.
-    if _is_must_quote_name(_plain_text(prop.name)):
+    if _is_must_quote_name(prop.name):
         column["quote"] = True
     adapter_type = adapter_type or "snowflake"
     dbt_type = convert_to_sql_type(prop, adapter_type)

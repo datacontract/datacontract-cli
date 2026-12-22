@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `datacontract dbt sync`, `export dbt-models` and `dbt-sources` escape allowed values and patterns for the SQL strings dbt tests write them into, and `export dbt-models` accepts only numbers as bounds
 - `datacontract export dbt-models` and `dbt-sources` quote column names that dbt would otherwise write into a test's SQL as they are, as `dbt sync` does
 - `datacontract export dbt-sources` refuses a `'` or `\` in the contract id and schema names
+- `datacontract dbt sync`, `export dbt-models`, `dbt-sources` and `dbt-staging-sql` refuse a column name with a `"`, `` ` ``, `]` or `\`
+- `datacontract dbt sync` keeps a line break in contract text from ending the comment at the top of a generated test
 - `datacontract export excel` writes contract text that starts with `=`, such as a description, as text instead of a formula that runs when the workbook is opened
 - `datacontract export sql` escapes backslashes in Databricks comments, and `export sql` and `sql-query` in BigQuery and ClickHouse names
 - `datacontract export sql` refuses a `physicalType` with a comma outside of brackets
