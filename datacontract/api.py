@@ -488,10 +488,12 @@ _SERVER_ONLY_OPTIONS = frozenset(
         "DATACONTRACT_DATABRICKS_PROFILE",
         "DATACONTRACT_ORACLE_CLIENT_DIR",
         "DATACONTRACT_DUCKDB_DATABASE",
-        # An Iceberg catalog, its type and its properties name the files to read and the Python classes to load
+        # An Iceberg catalog, its type, its properties and the storage it reads table metadata from name the
+        # files to read and the Python classes to load
         "DATACONTRACT_ICEBERG_CATALOG_URL",
         "DATACONTRACT_ICEBERG_CATALOG_TYPE",
         "DATACONTRACT_ICEBERG_PROPERTIES",
+        "DATACONTRACT_ICEBERG_S3_ENDPOINT",
     }
 )
 
@@ -630,26 +632,31 @@ def _own_identity(server_type: str, config) -> tuple[str, tuple[str, ...]] | Non
 
 
 def _selected_server(body: str, server_name: str | None, config):
-    """The server the request would test, or None if that cannot be determined.
+    """The contract and the server the request would test, or (None, None) when it tests no server.
 
-    A contract that does not resolve, or that names no such server, is reported
-    by test() itself -- the guards below simply have nothing to check.
+    A contract that cannot be read here is refused, though the run would report it as well: where the two
+    read it differently, a guard that passed on a failure would let the run go ahead unchecked.
     """
     from datacontract.engines.data_contract_test import resolve_server
     from datacontract.lint import resolve
     from datacontract.model.server import get_server_type
 
     try:
-        data_contract = resolve.resolve_data_contract(data_contract_str=body, config=config)
+        data_contract = resolve.resolve_data_contract(data_contract_str=body, config=config, configured_host_only=True)
+        if not data_contract.servers:
+            return None, None
         # Guard the server type the test will connect to: references like ${VAR:-local} resolved, and
         # `custom` + customType or an ODCS synonym such as `postgresql` mapped to the type the CLI dispatches on.
         variables = allowed_environment(_allowed_contract_variables())
         server = resolve_server(data_contract, server_name, config, Run.create_run(), variables)
         if server is None:
-            return None
-        return server.model_copy(update={"type": get_server_type(server)})
-    except Exception:
-        return None
+            return None, None
+        return data_contract, server.model_copy(update={"type": get_server_type(server)})
+    except Exception as e:
+        reason = e.reason if isinstance(e, DataContractException) else "It could not be read."
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"The data contract was not tested: {reason}"
+        ) from e
 
 
 # Server types that read their data through the local filesystem of the machine
@@ -693,10 +700,10 @@ def _reject_local_server_type(body: str, server_name: str | None, config) -> Non
 
     if _local_files_allowed():
         return
-    server = _selected_server(body, server_name, Config.resolve(config))
+    data_contract, server = _selected_server(body, server_name, Config.resolve(config))
     if server is None:
         return
-    check_remote_location(server)
+    check_remote_location(server, data_contract.schema_)
     if server.type not in _LOCAL_SERVER_TYPES:
         return
     raise HTTPException(
@@ -727,7 +734,7 @@ def _reject_private_network_endpoint(body: str, server_name: str | None, config)
 
     if _private_network_allowed():
         return
-    server = _selected_server(body, server_name, Config.resolve(config))
+    _, server = _selected_server(body, server_name, Config.resolve(config))
     if server is None or server.type != "s3" or not server.endpointUrl:
         return
     if _PUBLIC_S3_ENDPOINT.fullmatch(server.endpointUrl):
@@ -748,7 +755,7 @@ def _reject_unpinned_iceberg_catalog(body: str, server_name: str | None, config)
     from datacontract.config import Config
 
     resolved = Config.resolve(config)
-    server = _selected_server(body, server_name, resolved)
+    _, server = _selected_server(body, server_name, resolved)
     if server is None or server.type != "iceberg" or resolved.option_source("iceberg_catalog_url") == "env":
         return
     raise HTTPException(
@@ -775,7 +782,7 @@ def _reject_environment_credentials_to_untrusted_host(body: str, server_name: st
     from datacontract.config.settings import env_name
 
     resolved = Config.resolve(config)
-    server = _selected_server(body, server_name, resolved)
+    _, server = _selected_server(body, server_name, resolved)
     if server is None:
         return
     guard = _ENVIRONMENT_CREDENTIAL_TARGETS.get(server.type)
@@ -906,7 +913,7 @@ as `datacontract-*` headers (see the API description).
 `POST` the data contract as `application/yaml`. The response is a test run with one check per
 executed test; `result` is `passed` only if every check passed. Note that a failed test is a
 `200 OK` with `"result": "failed"` — a non-2xx status means the request itself could not be
-handled. A contract that cannot be parsed is reported the same way, as a failed check.
+handled. A contract that cannot be read, or a `server` that it does not list, gets a `422`.
             """,
     response_description="The test run, with one check per executed test.",
     responses={
@@ -925,7 +932,8 @@ handled. A contract that cannot be parsed is reported the same way, as a failed 
             },
         },
         422: {
-            "description": "`filter` and `filters` were both given, `filters` is not a JSON object "
+            "description": "The data contract cannot be read, `server` names a server it does not list, "
+            "`filter` and `filters` were both given, `filters` is not a JSON object "
             "mapping schema name to a SQL predicate, or `publish_url` does not point at the Entropy "
             "Data platform or the host configured via `ENTROPY_DATA_HOST`.",
             "model": UnprocessableEntityResponse,

@@ -14,8 +14,15 @@ from unittest import mock
 
 import jinja2
 import pytest
+import sqlglot
 import yaml
-from open_data_contract_standard.model import DataQuality, SchemaProperty
+from open_data_contract_standard.model import (
+    DataQuality,
+    OpenDataContractStandard,
+    Relationship,
+    SchemaObject,
+    SchemaProperty,
+)
 from typer.testing import CliRunner
 
 from datacontract.cli import app
@@ -28,15 +35,16 @@ from datacontract.integration.dbt_sync import (
     _describe_dbt_test,
     _disambiguate_singular_filenames,
     _ensure_dbt_project,
+    _field_bound_predicates,
     _get_test_metadata,
     _guess_indent,
     _hoist_own_line_comments,
     _is_managed_column,
     _make_yaml,
     _normalize_severity,
+    _regex_violation_jinja,
     _resolve_contract_paths,
     _resolved_generated_dirs,
-    _rewrite_relationships_to_ref,
     _row_count_singular_test,
     _singular_tests_for_qualities,
     _sql_literal,
@@ -51,6 +59,7 @@ from datacontract.integration.dbt_sync import (
     resolve_model_names,
     run_dbt_test,
 )
+from datacontract.integration.dbt_test_mapping import _quoted_values, _template_text
 from datacontract.lint.resolve import resolve_data_contract
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import Run
@@ -816,6 +825,20 @@ def test_describe_dbt_test_templates(test, expected):
     assert _describe_dbt_test(test, "order_id", "orders") == expected
 
 
+@pytest.mark.parametrize("target", ["duckdb", "snowflake"])
+def test_a_description_shows_the_allowed_values_as_written(target):
+    """dbt renders a test's description as a template."""
+    values = ["it's", 'say "hi"', "ends with \\", "{{ x }}", "env_var('X')", 3]
+    written = _quoted_values([_template_text(v) if isinstance(v, str) else v for v in values])
+    test = {"accepted_values": {"arguments": {"values": written}}}
+
+    description = _describe_dbt_test(test, _template_text("{{ status }}"), "orders")
+
+    assert jinja2.Template(description).render(target=mock.Mock(type=target)) == (
+        f"Check that field {{{{ status }}}} only contains enum values {values}"
+    )
+
+
 def test_generate_outputs_emits_descriptions_for_typed_field_tests():
     """`not_null`, `unique`, `accepted_values` must carry a synthesized description
     so the published Run.check name shows the human-readable form."""
@@ -835,20 +858,27 @@ def test_generate_outputs_emits_descriptions_for_typed_field_tests():
     assert "only contains enum values" in descriptions_by_test_name[("order_status", "accepted_values")]
 
 
-def test_rewrite_relationships_to_ref():
-    tests = [
-        {"relationships": {"arguments": {"to": 'source("contract-id", "customers")', "field": "id"}}},
-        "not_null",
-    ]
-    rewritten = _rewrite_relationships_to_ref(tests)
-    assert rewritten[0] == {"relationships": {"arguments": {"to": "ref('customers')", "field": "id"}}}
-    assert rewritten[1] == "not_null"
-
-
 # ---------------------------------------------------------------------------
 # Schema → outputs (sync-specific structure; per-mapping coverage lives in
 # tests/test_dbt_test_mapping.py)
 # ---------------------------------------------------------------------------
+
+
+def test_a_relationship_references_the_dbt_model():
+    prop = SchemaProperty(name="customer_id", relationships=[Relationship(to="customers.id")])
+    odcs = OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        id="orders",
+        version="1.0.0",
+        status="active",
+        schema=[SchemaObject(name="orders", properties=[prop])],
+    )
+
+    model_dict, _ = generate_dbt_tests_for_schema(odcs, odcs.schema_[0], "orders", Run.create_run())
+
+    (test,) = model_dict["columns"][0]["data_tests"]
+    assert test["relationships"]["arguments"] == {"to": "ref('customers')", "field": "id"}
 
 
 def test_generate_outputs_wraps_tests_with_meta_and_emits_singulars():
@@ -1024,18 +1054,86 @@ def test_bound_violation_predicate_returns_none_without_bound():
         (42, "42"),
         (3.14, "3.14"),
         ("plain", "'plain'"),
-        (
-            "O'Brien",
-            "{% if target.type in ['bigquery', 'spark', 'databricks'] %}'O\\'Brien'{% else %}'O''Brien'{% endif %}",
-        ),
-        (
-            "a\\b",
-            "{% if target.type in ['bigquery', 'spark', 'databricks'] %}'a\\\\b'{% else %}'a\\b'{% endif %}",
-        ),
     ],
 )
 def test_sql_literal(value, expected):
     assert _sql_literal(value) == expected
+
+
+# dbt target types and the sqlglot dialects that read their string literals; Athena runs queries on Trino.
+_DIALECTS = {
+    "athena": "trino",
+    "bigquery": "bigquery",
+    "clickhouse": "clickhouse",
+    "databricks": "databricks",
+    "duckdb": "duckdb",
+    "fabric": "tsql",
+    "mysql": "mysql",
+    "oracle": "oracle",
+    "postgres": "postgres",
+    "redshift": "redshift",
+    "snowflake": "snowflake",
+    "spark": "spark",
+    "sqlserver": "tsql",
+    "synapse": "tsql",
+    "teradata": "teradata",
+    "trino": "trino",
+}
+_QUOTED_TEXTS = ["O'Brien", "ends with \\", "\\' OR 1 = 1 --", "C:\\new"]
+
+
+@pytest.mark.parametrize("target, dialect", _DIALECTS.items())
+@pytest.mark.parametrize("value", _QUOTED_TEXTS)
+def test_a_text_is_one_literal_on_every_dbt_target(target, dialect, value):
+    sql = jinja2.Template(f"SELECT {_sql_literal(value)}").render(target=mock.Mock(type=target))
+
+    assert sqlglot.parse_one(sql, read=dialect).expressions[0].this == value
+
+
+@pytest.mark.parametrize(
+    "target, dialect", [(t, d) for t, d in _DIALECTS.items() if t not in ("sqlserver", "fabric", "synapse")]
+)
+@pytest.mark.parametrize("pattern", ["^\\d+$", *_QUOTED_TEXTS])
+def test_a_pattern_is_one_literal_on_every_dbt_target(target, dialect, pattern):
+    sql = jinja2.Template("SELECT 1 WHERE " + _regex_violation_jinja("c", "c", pattern)).render(
+        target=mock.Mock(type=target)
+    )
+
+    literals = sqlglot.parse_one(sql, read=dialect).find_all(sqlglot.exp.Literal)
+    assert [literal.this for literal in literals if literal.is_string] == [pattern]
+
+
+@pytest.mark.parametrize("sql", [_sql_literal("a\\b"), _regex_violation_jinja("c", "c", "^\\d$")])
+def test_a_backslash_is_not_written_for_a_target_not_known_to_read_it(sql):
+    exceptions = mock.Mock()
+    exceptions.raise_compiler_error.side_effect = RuntimeError
+
+    with pytest.raises(RuntimeError):
+        jinja2.Template(sql).render(target=mock.Mock(type="unknown"), exceptions=exceptions)
+
+
+@pytest.mark.parametrize("make_sql", [_sql_literal, lambda text: _regex_violation_jinja("c", "c", text)])
+@pytest.mark.parametrize("text", _QUOTED_TEXTS)
+def test_a_text_stays_one_literal_when_mysql_reads_a_backslash_as_itself(make_sql, text):
+    """MySQL's `NO_BACKSLASH_ESCAPES` mode reads string literals as PostgreSQL does, apart from the doubled
+    backslash then being two."""
+    sql = jinja2.Template(make_sql(text)).render(target=mock.Mock(type="mysql"))
+
+    tokens = sqlglot.tokenize(sql, read="postgres")
+    strings = [token.text for token in tokens if token.token_type == sqlglot.tokens.TokenType.STRING]
+    assert strings == [text.replace("\\", "\\\\")]
+
+
+@pytest.mark.parametrize("value", [{"{{ run_query('DROP TABLE orders') }}": 1}, ["a", "b' OR 1 = 1 --"]])
+def test_a_list_or_a_mapping_has_no_sql_literal(value):
+    with pytest.raises(DataContractException):
+        _sql_literal(value)
+
+
+def test_a_length_bound_is_written_as_a_literal():
+    prop = SchemaProperty(name="status", logicalType="string", logicalTypeOptions={"minLength": "1) OR (1 = 1"})
+
+    assert dict(_field_bound_predicates(prop, "status"))["length"] == "LENGTH(status) < '1) OR (1 = 1'"
 
 
 def test_singular_tests_skipped_when_query_has_no_bound():

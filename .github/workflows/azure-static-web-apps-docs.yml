@@ -34,6 +34,8 @@ jobs:
     name: Build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
@@ -60,6 +62,7 @@ jobs:
         with:
           submodules: true
           lfs: false
+          persist-credentials: false
       # The Release Notes page and the Commands section are generated and not
       # committed. Generate them here: the Oryx build container below runs the
       # Docusaurus build with Node alone, so it can neither be relied on to read

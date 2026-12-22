@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `datacontract export dbt-models` and `dbt-sources` write contract text so that dbt does not run it as template code
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` write a value that looks like a call of `env_var`, `ref`, `var`, `source` or `doc` so that dbt does not run it in a test
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` escape the values of an `enum` custom property written as a JSON string for dbt's template step
+- `datacontract dbt sync` refuses a list or a mapping as a value it writes into a test's SQL, and writes length bounds as literals
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` write the target of a relationship test as data, so a table or column name cannot run in dbt
+- `datacontract dbt sync` escapes backslashes in test values and patterns for every dbt target that reads them as escapes, and refuses them for unknown targets
+- `datacontract dbt sync`, `export dbt-models` and `dbt-sources` escape allowed values and patterns for the SQL strings dbt tests write them into, and `export dbt-models` accepts only numbers as bounds
+- `datacontract export dbt-models` and `dbt-sources` quote column names that dbt would otherwise write into a test's SQL as they are, as `dbt sync` does
+- `datacontract export dbt-sources` refuses a `'` or `\` in the contract id and schema names
+- `datacontract export excel` writes contract text that starts with `=`, such as a description, as text instead of a formula that runs when the workbook is opened
+- `datacontract export sql` escapes backslashes in Databricks comments, and `export sql` and `sql-query` in BigQuery and ClickHouse names
+- `datacontract export sql` refuses a `physicalType` with a comma outside of brackets
+- `datacontract export protobuf` writes every line of a description as a comment, refuses names that are not Protobuf identifiers and enum numbers that are not integers, and writes enum values as identifiers
+- `datacontract export avro-idl` keeps `*/` in a description from ending its comment, refuses record and field names that are not identifiers (a record name may include a namespace), and keeps only the words and dashes of the contract name in the protocol name
+- `datacontract test` ignores a class that the Iceberg catalog names for pyiceberg to import, such as in `py-io-impl` or `auth`, unless the configuration names it
+- `datacontract api` validates the JSON data of a posted contract without generating code from the contract
+- A Data Contract Specification contract read from a URL no longer reads local files through a `$ref`
+- The Entropy Data API key is no longer sent to a plain `http` URL unless `ENTROPY_DATA_HOST` is one
+- `datacontract export sql` refuses a `physicalType` with a line break or anything else that is not part of a type (#1952)
+- Names with a line break or another control character are refused by `datacontract export sql` and `sql-query`, and in Databricks, BigQuery and ClickHouse struct types (#1952)
+- Errors that offer `--debug` for the full traceback are printed to stderr instead of stdout (#1952)
+- `datacontract api`:
+  - applies its checks for untrusted contracts to the first server when a contract lists several and the request names none
+  - refuses a `datacontract-exasol-fingerprint` that is not a hexadecimal fingerprint, as does `datacontract test`
+  - checks the `location` of `s3`, `gcs` and `azure` servers with each schema name filled in, and refuses a `?` or `#` in an `s3` or `gcs` location
+  - refuses an `@` in an `azure` location other than after a container name, and takes the storage account only from a host of Azure storage, as either sent its Azure login to another host
+  - removes the AWS keys of the server's environment from DuckDB's settings before quality rules run
+  - gives each test a DuckDB temporary directory of its own, instead of the `.tmp` shared by all requests
+  - refuses the `datacontract-iceberg-s3-endpoint` header, which redirected where the operator's catalog reads table metadata
+  - reads a posted contract for its checks the way the test does, so a `$ref` to a local file is not opened, and refuses a contract those checks cannot read
+- Quality rule queries with `TRANSFORM … USING`, with a block comment that contains `/*`, with a comment that ends in a backslash on Spark, Databricks and Hive, or that the parser of the server's dialect fails on are refused
+- Quality rule queries on DuckDB that read its settings or load the AWS login (`current_setting`, `duckdb_settings`, `load_aws_credentials`) are refused
+- `datacontract api` refuses quality rule queries and row filters on DuckDB that read files themselves, with a function such as `read_text` or with a URL named as a table
+
 ### Added
 - `datacontract export sql` with the MySQL and Postgres dialects writes the foreign keys of `relationships` (#1811 @SreeramaYeshwanthGowd)
 
@@ -15,7 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **breaking:** with `--server` on a MySQL or Postgres server, a column has the type of its `physicalType`, such as `LONGTEXT`, instead of the logical type
 
 ### Fixed
+- `datacontract breaking` grades a composite primary key added or removed as a whole as tightening or loosening, not both
 - `datacontract breaking` grades changes to a freshness service level on a field inside a struct, such as `orders.audit.updated_at`, like one on a top-level column, instead of reporting them as info
+- `datacontract import sql` takes the description and tags of each table from its own `CREATE TABLE` statement, instead of giving every table those of the first statement in the file that had them (#1894 @keithSchumacher)
 
 ## [1.3.0] - 2026-12-18
 

@@ -2,11 +2,14 @@ import glob
 import json
 import logging
 import os
+import re
 import threading
 from typing import Any, Callable, Generator, List, Optional
 
 import fastjsonschema
+import jsonschema
 from fastjsonschema import JsonSchemaValueException
+from fastjsonschema.draft07 import CodeGeneratorDraft07
 from open_data_contract_standard.model import OpenDataContractStandard, Server
 
 from datacontract.config import Config
@@ -17,6 +20,8 @@ from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import Check, ResultEnum, Run
 
 logger = logging.getLogger(__name__)
+
+_UUID = r"^[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12}$"
 
 # Thread-safe cache for primaryKey fields.
 _primary_key_cache = {}
@@ -266,6 +271,27 @@ def process_s3_file(run, server, schema, model_name, validate, config: Config | 
     return process_exceptions(run, exceptions, config)
 
 
+def _interpreted_validator(schema: dict) -> Callable:
+    """Validate against `schema` without generating code, raising fastjsonschema's error like its validators."""
+    validator_class = jsonschema.validators.validator_for(schema)
+    validator_class.check_schema(schema)
+    # The formats as fastjsonschema checks them for a trusted contract, so that data is judged the same either way.
+    format_checker = jsonschema.FormatChecker(formats=["regex"])
+    for name, pattern in {**CodeGeneratorDraft07.FORMAT_REGEXS, "uuid": _UUID}.items():
+        format_checker.checks(name)(
+            lambda value, regex=re.compile(pattern): not isinstance(value, str) or regex.match(value) is not None
+        )
+    validator = validator_class(schema, format_checker=format_checker)
+
+    def validate(value):
+        error = jsonschema.exceptions.best_match(validator.iter_errors(value))
+        if error is not None:
+            path = "".join(f".{part}" if isinstance(part, str) else f"[{part}]" for part in error.absolute_path)
+            raise JsonSchemaValueException(f"data{path}: {error.message}")
+
+    return validate
+
+
 def check_jsonschema(
     run: Run,
     data_contract: OpenDataContractStandard,
@@ -274,6 +300,7 @@ def check_jsonschema(
     config: Config | None = None,
     dry_run: bool = False,
     tags: set[str] | None = None,
+    untrusted_contract: bool = False,
 ):
     run.log_info("Running engine jsonschema")
 
@@ -308,10 +335,11 @@ def check_jsonschema(
         schema = to_jsonschema(model_name, schema_obj)
         run.log_info(f"jsonschema: {schema}")
 
-        validate = fastjsonschema.compile(
-            schema,
-            formats={"uuid": r"^[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12}$"},
-        )
+        if untrusted_contract:
+            # fastjsonschema writes the schema, property names included, into Python source that it runs.
+            validate = _interpreted_validator(schema)
+        else:
+            validate = fastjsonschema.compile(schema, formats={"uuid": _UUID})
 
         if dry_run:
             # The schema was still built and compiled above, so a contract that

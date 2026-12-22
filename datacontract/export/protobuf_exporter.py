@@ -11,7 +11,8 @@ from datacontract.model.vector_type import is_double
 OBJECT_TYPES: set = {"object", "record", "struct"}
 
 # A valid proto package is a dot-separated sequence of identifiers.
-_PROTO_PACKAGE_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+_PROTO_PACKAGE_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
+_PROTO_IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 class ProtoBufExporter(Exporter):
@@ -47,7 +48,7 @@ def _get_proto_package_name(data_contract: OpenDataContractStandard) -> str:
         return "example"
     for cp in data_contract.customProperties:
         if cp.property == "protoPackageName" and cp.value:
-            if not _PROTO_PACKAGE_PATTERN.match(cp.value):
+            if not _PROTO_PACKAGE_PATTERN.fullmatch(cp.value):
                 raise DataContractException(
                     type="protobuf-export",
                     name="invalid-proto-package-name",
@@ -76,12 +77,15 @@ def to_protobuf(data_contract: OpenDataContractStandard) -> str:
         for prop in properties:
             # If the field has enum values, collect them.
             if _is_enum_field(prop):
-                enum_name = _get_enum_name(prop)
-                enum_values = _get_enum_values(prop)
+                where = f"property {prop.name!r} of schema {schema_obj.name!r}"
+                enum_name = _get_enum_name(prop, where)
+                enum_values = _get_enum_values(prop, where)
                 if enum_values and enum_name not in enum_definitions:
                     enum_definitions[enum_name] = enum_values
 
-        messages += to_protobuf_message(schema_obj.name, properties, schema_obj.description or "", 0)
+        messages += to_protobuf_message(
+            schema_obj.name, properties, schema_obj.description or "", f"schema {schema_obj.name!r}", 0
+        )
         messages += "\n"
 
     # Build header with syntax and package declarations.
@@ -96,7 +100,10 @@ def to_protobuf(data_contract: OpenDataContractStandard) -> str:
         # Only iterate if enum_values is a dictionary.
         if isinstance(enum_values, dict):
             for enum_const, value in sorted(enum_values.items(), key=lambda item: item[1]):
-                normalized_const = enum_const.upper().replace(" ", "_")
+                # Enum values are data, such as "in progress" or "1", so they are rewritten into identifiers.
+                normalized_const = re.sub(r"[^A-Z0-9_]", "_", str(enum_const).upper())
+                if not re.match(r"[A-Z_]", normalized_const):
+                    normalized_const = "_" + normalized_const
                 header += f"  {normalized_const} = {value};\n"
         else:
             header += f"  // Warning: Enum values for {enum_name} are not a dictionary\n"
@@ -124,18 +131,18 @@ def _is_enum_field(prop: SchemaProperty) -> bool:
     return any(entry.value is not None for entry in prop.enum or []) or bool(_get_config_value(prop, "enumValues"))
 
 
-def _get_enum_name(prop: SchemaProperty) -> str:
+def _get_enum_name(prop: SchemaProperty, where: str) -> str:
     """
     Returns the enum name either from the field's "enum_name" or derived from the field name.
     Uses UpperCamelCase formatting.
     """
     enum_name = _get_config_value(prop, "enum_name")
     if enum_name:
-        return _snake_to_upper_camel(enum_name)
-    return _snake_to_upper_camel(prop.name)
+        return _snake_to_upper_camel(enum_name, f"The enum_name {enum_name!r} of {where}")
+    return _snake_to_upper_camel(prop.name, f"The name of {where}")
 
 
-def _get_enum_values(prop: SchemaProperty) -> dict:
+def _get_enum_values(prop: SchemaProperty, where: str) -> dict:
     """
     Returns the enum constants of the field as name -> number.
 
@@ -144,7 +151,16 @@ def _get_enum_values(prop: SchemaProperty) -> dict:
     """
     values = _get_config_value(prop, "enumValues")
     if values and isinstance(values, dict):
-        return values
+        for name, number in values.items():
+            if isinstance(number, bool) or not re.fullmatch(r"-?[0-9]+", str(number)):
+                raise DataContractException(
+                    type="protobuf-export",
+                    name="invalid-proto-enum-number",
+                    reason=f"The number {number!r} of the enum value {name!r} of {where} cannot be written as a "
+                    "Protobuf enum number.",
+                    engine="datacontract-cli",
+                )
+        return {name: int(number) for name, number in values.items()}
     if prop.enum:
         result = {}
         for position, entry in enumerate(prop.enum):
@@ -156,9 +172,9 @@ def _get_enum_values(prop: SchemaProperty) -> dict:
     return {}
 
 
-def _snake_to_upper_camel(name: str) -> str:
+def _snake_to_upper_camel(name: str, subject: str) -> str:
     """
-    Convert snake_case to UpperCamelCase.
+    Convert snake_case to UpperCamelCase, and refuse a result that is not a Protobuf identifier.
     Preserves existing capitalization in parts.
 
     Examples:
@@ -166,42 +182,41 @@ def _snake_to_upper_camel(name: str) -> str:
       "FsaRegister" -> "FsaRegister" (already in UpperCamelCase)
       "simple_obj" -> "SimpleObj"
     """
-    if not name:
-        return name
-
-    # If already UpperCamelCase (first letter uppercase, no underscores after first word)
-    if name and name[0].isupper() and "_" not in name:
-        return name
-
-    parts = name.split("_")
-    # Capitalize each part while preserving internal capitalization
-    return "".join(part[0].upper() + part[1:] if part else "" for part in parts)
+    # Leave a name as it is when already UpperCamelCase (first letter uppercase, no underscores)
+    if name and not (name[0].isupper() and "_" not in name):
+        # Capitalize each part while preserving internal capitalization
+        name = "".join(part[0].upper() + part[1:] if part else "" for part in name.split("_"))
+    return _proto_identifier(name, subject)
 
 
-def _get_type_name(prop: SchemaProperty) -> str:
+def _proto_identifier(name: str, subject: str) -> str:
+    if not _PROTO_IDENTIFIER_PATTERN.fullmatch(name or ""):
+        raise DataContractException(
+            type="protobuf-export",
+            name="invalid-proto-identifier",
+            reason=f"{subject} cannot be written as a Protobuf identifier.",
+            engine="datacontract-cli",
+        )
+    return name
+
+
+def _get_type_name(prop: SchemaProperty, where: str) -> str:
     """
     Get appropriate message/enum type name in UpperCamelCase.
     Used for message declarations and field type references.
     """
     # For enums
     if _is_enum_field(prop):
-        return _get_enum_name(prop)
-
-    # For regular objects
-    if prop.logicalType and prop.logicalType.lower() in OBJECT_TYPES:
-        return _snake_to_upper_camel(prop.name)
+        return _get_enum_name(prop, where)
 
     # For objects inside arrays
     if _is_array_of_objects(prop):
         # If explicit name is provided in items.name
         if hasattr(prop.items, "name") and prop.items.name:
             # Normalize items.name the same way as message declarations
-            return _snake_to_upper_camel(prop.items.name)
+            return _snake_to_upper_camel(prop.items.name, f"The items name {prop.items.name!r} of {where}")
 
-        # Otherwise generate from field name
-        return _snake_to_upper_camel(prop.name)
-
-    return _snake_to_upper_camel(prop.name)
+    return _snake_to_upper_camel(prop.name, f"The name of {where}")
 
 
 def _should_create_nested_message(prop: SchemaProperty) -> bool:
@@ -284,7 +299,7 @@ def _get_primitive_type(prop: SchemaProperty) -> str:
     return "string"  # Fallback for unrecognized types
 
 
-def _get_field_type(prop: SchemaProperty) -> str:
+def _get_field_type(prop: SchemaProperty, where: str) -> str:
     """
     Get Protobuf type for field (string, int32, repeated TypeName, etc).
     Combines repeated keyword with type name for arrays.
@@ -300,7 +315,7 @@ def _get_field_type(prop: SchemaProperty) -> str:
 
             # If array contains objects
             if items_lower_type in OBJECT_TYPES:
-                type_name = _get_type_name(prop)  # e.g., FsaRoom
+                type_name = _get_type_name(prop, where)  # e.g., FsaRoom
                 return f"repeated {type_name}"
             else:
                 # For primitive types
@@ -318,48 +333,48 @@ def _get_field_type(prop: SchemaProperty) -> str:
         key, value = get_map_key(prop), get_map_value(prop)
         key_type = _get_primitive_type(key) if key is not None else "string"
         if value is not None and value.logicalType and value.logicalType.lower() in OBJECT_TYPES:
-            value_type = _get_type_name(prop)
+            value_type = _get_type_name(prop, where)
         else:
             value_type = _get_primitive_type(value) if value is not None else "string"
         return f"map<{key_type}, {value_type}>"
 
     # Handle regular objects
     if lower_type in OBJECT_TYPES:
-        type_name = _get_type_name(prop)  # e.g., SimpleObj
+        type_name = _get_type_name(prop, where)  # e.g., SimpleObj
         return type_name
 
     # Handle enums
     if _is_enum_field(prop):
-        return _get_enum_name(prop)
+        return _get_enum_name(prop, where)
 
     # Handle primitive types
     return _get_primitive_type(prop)
 
 
 def to_protobuf_message(
-    model_name: str, properties: List[SchemaProperty], description: str, indent_level: int = 0
+    model_name: str, properties: List[SchemaProperty], description: str, where: str, indent_level: int = 0
 ) -> str:
     """
     Generates a Protobuf message definition from the model's fields.
     Handles nested messages for complex types recursively.
+    `where` names the schema or property the message is made of, as the contract writes it.
     """
-    result = ""
-    if description:
-        result += f"{indent(indent_level)}// {description}\n"
+    result = _comment(description, indent_level)
 
     # Message name always in UpperCamelCase
-    message_name = _snake_to_upper_camel(model_name)
+    message_name = _snake_to_upper_camel(model_name, f"The name of {where}")
     result += f"{indent(indent_level)}message {message_name} {{\n"
 
     # Phase 1: Create all nested messages
     for prop in properties:
         if _should_create_nested_message(prop):
-            type_name = _get_type_name(prop)  # UpperCamelCase
+            prop_where = f"property {prop.name!r} of {where}"
+            type_name = _get_type_name(prop, prop_where)  # UpperCamelCase
             nested_props = _get_nested_properties(prop)
             nested_desc = _get_nested_description(prop)
 
             if nested_props is not None:
-                nested_message = to_protobuf_message(type_name, nested_props, nested_desc, indent_level + 1)
+                nested_message = to_protobuf_message(type_name, nested_props, nested_desc, prop_where, indent_level + 1)
                 result += nested_message + "\n"
 
     # Phase 2: Create all fields
@@ -374,15 +389,12 @@ def to_protobuf_message(
             while number in taken:
                 number += 1
             field_number = number
-        field_name = prop.name  # snake_case (preserve as in YAML)
-        field_decl = _get_field_declaration(prop)
-        field_desc = prop.description or ""
+        prop_where = f"property {prop.name!r} of {where}"
+        field_name = _proto_identifier(prop.name, f"The name of {prop_where}")  # snake_case (preserve as in YAML)
+        field_decl = _get_field_declaration(prop, prop_where)
 
-        result += f"{indent(indent_level + 1)}"
-        if field_desc:
-            result += f"// {field_desc}\n{indent(indent_level + 1)}"
-
-        result += f"{field_decl} {field_name} = {field_number};\n"
+        result += _comment(prop.description or "", indent_level + 1)
+        result += f"{indent(indent_level + 1)}{field_decl} {field_name} = {field_number};\n"
 
     result += f"{indent(indent_level)}}}\n"
     return result
@@ -422,11 +434,17 @@ def indent(indent_level: int) -> str:
     return "  " * indent_level
 
 
-def _get_field_declaration(prop: SchemaProperty) -> str:
+def _comment(text: str, indent_level: int) -> str:
+    """The text as // comments, one per line, so that no line of it is read as a declaration."""
+    # protoc also ends a line comment at NUL, which splitlines() does not split at.
+    return "".join(f"{indent(indent_level)}// {line}\n" for line in text.replace("\0", "\n").splitlines())
+
+
+def _get_field_declaration(prop: SchemaProperty, where: str) -> str:
     """
     Returns field declaration with optional keyword if needed.
     """
-    field_type = _get_field_type(prop)  # includes "repeated" if needed
+    field_type = _get_field_type(prop, where)  # includes "repeated" if needed
 
     logical_type = (prop.logicalType or "").lower()
     is_array = logical_type == "array"
