@@ -377,11 +377,9 @@ def _refusal_of_text(query: str, dialect: Optional[str], untrusted_contract: boo
             if name.lower() != "ts_rewrite" or len(function.expressions) == 2:
                 called.append(name)
         if dialect in ("postgres", "redshift"):
-            # Postgres reads `(x).f` as f(x) when x has no column f, and so `x.f` for a whole row x. Two of the names are
-            # too likely to be a column to refuse them there.
-            attributes = [dot.name for dot in statements[0].find_all(exp.Dot)]
-            attributes += [column.name for column in statements[0].find_all(exp.Column) if len(column.parts) > 1]
-            called += [name for name in attributes if name.lower() not in ("http", "invoke")]
+            # Postgres reads `(x).f` as f(x) when x has no column f, and so `x.f` for a whole row x.
+            called += [dot.name for dot in statements[0].find_all(exp.Dot)]
+            called += [column.name for column in statements[0].find_all(exp.Column) if len(column.parts) > 1]
             # sqlglot reads U&"\0066" as `U & "\0066"`, for Postgres it is the name f
             if re.search(r'(?<![\w$])u&"', query, re.IGNORECASE):
                 return 'The query has a name with Unicode escapes (U&"..."), so it was not executed.'
