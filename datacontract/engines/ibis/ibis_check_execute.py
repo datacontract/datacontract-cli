@@ -16,13 +16,19 @@ from collections import defaultdict
 from functools import cache
 from typing import List, Optional
 
+import sqlglot
 from open_data_contract_standard.model import OpenDataContractStandard, SchemaObject, SchemaProperty, Server
 
 from datacontract.engines.checks.check_spec import CheckSpec, Hop, MetricType, Op, path_text
 from datacontract.engines.checks.create_checks import to_schema_name
 from datacontract.engines.checks.physical_type_match import physical_type_matches
 from datacontract.engines.checks.severity import failure_result
-from datacontract.engines.checks.sql_guard import refusal_reason
+from datacontract.engines.checks.sql_guard import (
+    changes_when_ibis_writes_it,
+    dialect_for_server_type,
+    refusal_reason,
+    sqlglot_dialect_by_name,
+)
 from datacontract.engines.checks.type_normalize import (
     UNKNOWN_LOGICAL_TYPE,
     normalize_type_name,
@@ -30,6 +36,7 @@ from datacontract.engines.checks.type_normalize import (
     schema_property_mismatch_reason,
 )
 from datacontract.engines.ibis.connections.connect import connect_ibis
+from datacontract.engines.ibis.connections.postgres_read_only import is_redshift, use_standard_strings
 from datacontract.engines.ibis.dtype_category import ibis_dtype_to_schema_property
 from datacontract.engines.ibis.native_type import (
     bigquery_path,
@@ -382,7 +389,7 @@ def _run_model(
             elif spec.metric in (MetricType.FRESHNESS, MetricType.RETENTION):
                 _run_freshness(run, t, columns, spec)
             elif spec.metric == MetricType.CUSTOM_SQL:
-                _run_custom_sql(run, con, spec)
+                _run_custom_sql(run, con, spec, server)
 
             if named is not None:
                 # Record the representative per-check SQL (these are executed
@@ -1221,23 +1228,69 @@ def _run_freshness(run: Run, t, columns, spec: CheckSpec):
     )
 
 
-def _run_custom_sql(run: Run, con, spec: CheckSpec):
+def _run_custom_sql(run: Run, con, spec: CheckSpec, server: Optional[Server]):
     _set_impl(run, spec.key, spec.query, "sql")
-    value = _run_scalar(con, spec.query, spec.dialect)
+    value = _run_scalar(con, spec.query, dialect_for_server_type(get_server_type(server)))
     _evaluate(run, spec, value)
     if spec.diagnostics:
         _update_diagnostics(run, spec.key, spec.diagnostics)
 
 
+def _check_is_one_statement(con, query: str) -> None:
+    """Raise if DuckDB, Postgres or Redshift, which parse the query here without running it, find several statements.
+
+    refusal_reason refuses such a query already, but reads it with sqlglot rather than with the data source's parser.
+    """
+    backend = getattr(con, "name", None)
+    if backend == "duckdb":
+        from duckdb import StatementType
+
+        # DuckDB splits a PIVOT without a list of values into CREATE TYPE statements and the SELECT.
+        types = [statement.type for statement in con.con.extract_statements(query)]
+        if types[-1:] != [StatementType.SELECT] or any(kind != StatementType.CREATE for kind in types[:-1]):
+            raise ValueError("The query holds more than one statement, so it was not executed.")
+    elif backend == "postgres":  # also the backend for Redshift
+        from psycopg import errors, pq
+
+        # The server refuses to prepare several statements at once.
+        encoding = con.con.info.encoding
+        prepared = con.con.pgconn.prepare(b"", query.encode(encoding))
+        if prepared.status == pq.ExecStatus.FATAL_ERROR:
+            raise errors.error_from_result(prepared, encoding=encoding)
+
+
 def _run_scalar(con, query: str, dialect: Optional[str]):
+    if getattr(con, "name", None) == "postgres":
+        use_standard_strings(con)  # an earlier query may have called a function that changes it
     try:
-        expr = con.sql(query, dialect=dialect) if dialect else con.sql(query)
+        if getattr(con, "name", None) == "postgres" and changes_when_ibis_writes_it(
+            query, "redshift" if is_redshift(con) else "postgres"
+        ):
+            raise ValueError("ibis would change the meaning of the query")  # so it runs below as it is
+        if getattr(con, "name", None) in ("duckdb", "postgres"):
+            # ibis runs the query as sqlglot writes it back, which can move the end of a string: E'a\\' becomes e'a\'.
+            _check_is_one_statement(con, sqlglot.parse_one(query, read=con.dialect).sql(con.dialect))
+        if getattr(con, "name", None) == "duckdb":
+            _check_is_one_statement(con, query)  # ibis also describes the query as it is
+        expr = con.sql(query)
+        if getattr(con, "name", None) in ("duckdb", "postgres"):
+            _check_is_one_statement(con, con.compile(expr))
         df = expr.execute()
         if df.empty:
             return None
         return _py(df.iloc[0, 0])
     except Exception as primary_error:
         logger.debug("con.sql failed (%s); falling back to raw_sql", primary_error)
+        _check_is_one_statement(con, query)
+        if getattr(con, "name", None) == "postgres":
+            with con.con.transaction(), con.con.cursor() as cursor:  # read-only, unlike raw_sql
+                row = cursor.execute(query).fetchone()
+            return _py(row[0]) if row else None
+        if dialect == "tsql":
+            # Rebuilt from what refusal_reason parsed: T-SQL needs no `;` between statements, so it can read several in
+            # the original text. Only for T-SQL, as elsewhere the text that sqlglot writes can hold more than it read.
+            read = sqlglot_dialect_by_name(dialect)
+            query = sqlglot.parse_one(query, read=read).sql(read)
         cursor = con.raw_sql(query)
         try:
             if hasattr(cursor, "fetchone"):

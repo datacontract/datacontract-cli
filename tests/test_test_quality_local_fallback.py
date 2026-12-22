@@ -24,7 +24,7 @@ class _RowIterator:
 
 
 class _FakeBigQueryConnection:
-    def sql(self, query, dialect=None):
+    def sql(self, query):
         # Force the raw_sql fallback, as happens on BigQuery for queries
         # ibis cannot round-trip.
         raise NotImplementedError("ibis cannot round-trip this query")
@@ -37,6 +37,30 @@ def test_run_scalar_fallback_handles_iterable_result_without_fetchone():
     """The raw_sql fallback must support backends like BigQuery whose result is an
     iterable RowIterator rather than a DBAPI cursor with fetchone() (DMM-457)."""
     assert _run_scalar(_FakeBigQueryConnection(), "SELECT count(*) FROM t", None) == 42
+
+
+class _FakeSqlServerConnection:
+    def __init__(self):
+        self.sent = []
+
+    def sql(self, query):
+        raise Exception("Incorrect syntax near the keyword 'EXEC'.")
+
+    def raw_sql(self, query):
+        self.sent.append(query)
+        return self
+
+    def fetchone(self):
+        return (0,)
+
+
+def test_run_scalar_fallback_sends_only_the_statement_the_sql_guard_read():
+    """The SQL guard reads `EXEC` here as a table alias; SQL Server would run it as a second statement."""
+    con = _FakeSqlServerConnection()
+
+    _run_scalar(con, "SELECT count(*) FROM orders EXEC ('DELETE FROM orders; COMMIT')", "tsql")
+
+    assert con.sent == ["SELECT COUNT(*) FROM orders AS EXEC([DELETE FROM orders; COMMIT])"]
 
 
 def test_sql_quality_fallback_does_not_close_connection():

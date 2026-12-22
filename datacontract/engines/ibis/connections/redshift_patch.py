@@ -58,12 +58,16 @@ ORDER BY a.attnum ASC"""
 
 
 def apply_redshift_compatibility_patch(con) -> None:
-    """Re-bind Postgres schema introspection to emit Redshift-compatible SQL.
+    """Compile string literals and re-bind Postgres schema introspection for Redshift.
 
-    Best-effort: if the backend internals differ from what we expect (e.g. a
-    future ibis refactor), the patch is skipped and the original method stays in
-    place rather than breaking the connection.
+    The introspection is best-effort: if the backend internals differ from what we
+    expect (e.g. a future ibis refactor), it is skipped and the original method
+    stays in place rather than breaking the connection. The compiler is not: without
+    it, a value of the contract could run as SQL.
     """
+    from datacontract.engines.ibis.connections.redshift_compiler import RedshiftCompiler
+
+    con.compiler = RedshiftCompiler()
     try:
         con.get_schema = types.MethodType(_get_schema, con)
     except Exception:  # pragma: no cover - defensive, never block a connection

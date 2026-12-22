@@ -90,7 +90,25 @@ The query must return a single value, which is compared using one or more of the
 
 A rule computes a single value from the data, so the query must be a **single read-only statement** — a `SELECT`, a `WITH … SELECT`, a `UNION`, or a parenthesized query. Anything else is reported as a failed check and never sent to the data source: DDL (`CREATE`, `DROP`, `ALTER`), DML (`INSERT`, `UPDATE`, `DELETE`), `COPY`, `ATTACH`, `INSTALL`/`LOAD`, `SET`, `PRAGMA`, `CALL`, a write nested in a query (`WITH x AS (DELETE …)`, `SELECT … INTO`), a second statement appended behind a legitimate one, `TRANSFORM … USING`, which runs a program on Hive and Spark, a block comment that contains `/*`, because data sources disagree on where such a comment ends, and on Spark, Databricks and Hive a comment that ends in a backslash, which Spark continues on the next line.
 
+On Impala, Hive, Spark, Databricks and Dremio, a hint such as `/*+ MAPJOIN(c) */` may hold only words, numbers, punctuation and quoted names, because these engines read a quote or a comment in a hint past the end of the hint.
+
 On server types that use the `duckdb` dialect, the functions that run SQL given as text (`query`, `json_execute_serialized_sql`, `mysql_query`, `mysql_execute`) are refused as well, and so are those that read the settings or the AWS login of the machine running the test (`current_setting`, `duckdb_settings`, `load_aws_credentials`).
+
+On other server types, functions that write, change settings, run code or run SQL given as text are refused, for example:
+
+- `postgres`, `redshift`: `set_config`, `nextval`, `query_to_xml`, `dblink`, `pg_read_file`, `lo_import`, `pg_terminate_backend`
+- `databricks`, `spark`, `hive`: `reflect`, `java_method`, `http_request`, `remote_query`, `secret`
+- `snowflake`: `SYSTEM$CANCEL_QUERY`, `SYSTEM$ABORT_SESSION`
+
+In a contract posted to the [API server](../api.md), functions that read from another system or a file are refused as well:
+
+- `clickhouse`: `url`, `s3`, `file`, `remote`, `mysql`, `postgresql`, `executable`
+- `sqlserver`: `OPENQUERY`, `OPENROWSET`, `OPENDATASOURCE`
+- `oracle`: the packages `UTL_HTTP`, `UTL_FILE`, `UTL_INADDR`, `DBMS_XMLGEN`, `DBMS_SQL`, and `HTTPURITYPE`
+- `trino`, `athena`: `query`, `raw_query`, `procedure`
+- `bigquery`, `dremio`: `EXTERNAL_QUERY`
+
+These lists cannot be complete, so give the login of the test read access to the tested tables only. Postgres and Redshift are tested over a read-only connection, so a query that locks rows (`FOR UPDATE`) or calls a function that writes fails.
 
 This applies to every data source, and to every way the CLI is run. A data contract is not always written by the person whose credentials execute it.
 

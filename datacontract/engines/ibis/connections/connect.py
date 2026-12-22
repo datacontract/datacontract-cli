@@ -22,6 +22,7 @@ from open_data_contract_standard.model import OpenDataContractStandard, Server
 from datacontract.config import DEPRECATED_OPTIONS, Config, unknown_snowflake_env_names
 from datacontract.engines.ibis.connections import aws_credentials
 from datacontract.engines.ibis.connections.duckdb_connection import get_duckdb_connection, restrict_to_paths
+from datacontract.engines.ibis.connections.postgres_read_only import make_read_only, use_standard_strings
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import Check, ResultEnum, Run
 from datacontract.model.server import LINT_ONLY_SERVER_TYPES, get_server_type
@@ -128,7 +129,7 @@ def connect_ibis(
         return _connect_databricks(ibis, server, run, config)
 
     if server_type == "postgres":
-        return ibis.postgres.connect(
+        con = ibis.postgres.connect(
             host=config.get_postgres_host() or server.host,
             port=config.get_postgres_port() or (int(server.port) if server.port else 5432),
             user=config.get_postgres_username(required=True),
@@ -138,6 +139,9 @@ def connect_ibis(
             # libpq waits forever for a server that accepts the connection but never answers
             connect_timeout=config.get_connect_timeout(),
         )
+        make_read_only(con)
+        use_standard_strings(con)
+        return con
 
     if server_type == "redshift":
         from datacontract.engines.ibis.connections.redshift_credentials import resolve_redshift_login
@@ -161,6 +165,7 @@ def connect_ibis(
             kwargs["sslmode"] = login.sslmode
         # Redshift speaks the postgres wire protocol; ibis has no dedicated backend.
         con = ibis.postgres.connect(**kwargs)
+        make_read_only(con)
         # ibis's postgres schema introspection joins pg_catalog.pg_enum, which
         # Redshift does not expose; patch it out so model lookups don't fail.
         from datacontract.engines.ibis.connections.redshift_patch import apply_redshift_compatibility_patch
@@ -172,7 +177,7 @@ def connect_ibis(
         return _connect_mysql_via_duckdb(ibis, server, run, config, untrusted_contract)
 
     if server_type == "snowflake":
-        return ibis.snowflake.connect(**_snowflake_connection_kwargs(server, run, config))
+        return ibis.snowflake.connect(**_snowflake_connection_kwargs(server, run, config, untrusted_contract))
 
     if server_type == "bigquery":
         return _connect_bigquery(ibis, server, config)
@@ -516,7 +521,10 @@ def _snowflake_private_key(value: str | None):
         )
 
 
-def _snowflake_connection_kwargs(server: Server, run: Run, config: Config) -> dict:
+_SNOWFLAKE_HOST = re.compile(r"([a-z0-9_-]+\.)+snowflakecomputing\.(com|cn)", re.IGNORECASE | re.ASCII)
+
+
+def _snowflake_connection_kwargs(server: Server, run: Run, config: Config, untrusted_contract: bool) -> dict:
     """Build the ``ibis.snowflake.connect`` kwargs, one line per supported option.
 
     Every option is enumerated; the old behavior of forwarding any
@@ -530,6 +538,27 @@ def _snowflake_connection_kwargs(server: Server, run: Run, config: Config) -> di
         run.log_warn(
             f"{name} is not a supported Snowflake option and is ignored. Arbitrary "
             f"DATACONTRACT_SNOWFLAKE_* variables are no longer forwarded to the connector."
+        )
+
+    account = config.get_snowflake_account() or server.account
+    host = config.get_snowflake_host()
+    host_of_operator = (
+        host and config.option_source("snowflake_host") == "env" and config.option_source("snowflake_port") != "request"
+    )
+    if (
+        untrusted_contract
+        and not host_of_operator
+        # Without a host, the connector puts the account in front of the domain, whatever characters it has
+        and not _SNOWFLAKE_HOST.fullmatch(host or f"{account}.snowflakecomputing.com")
+    ):
+        # The connector reads and writes the local files that the server's answer to any statement names.
+        raise DataContractException(
+            type="snowflake-connection",
+            name="host_not_allowed",
+            reason="A contract or header may only name a Snowflake host under snowflakecomputing.com or "
+            "snowflakecomputing.cn, and may not change the port of any other host. The API server can set any in "
+            "DATACONTRACT_SNOWFLAKE_HOST and DATACONTRACT_SNOWFLAKE_PORT.",
+            engine="datacontract-cli",
         )
 
     kwargs = {}
@@ -554,7 +583,7 @@ def _snowflake_connection_kwargs(server: Server, run: Run, config: Config) -> di
     put("private_key_file", config.get_snowflake_private_key_file())
     put("private_key_file_pwd", config.get_snowflake_private_key_file_pwd())
     put("warehouse", config.get_snowflake_warehouse())
-    put("host", config.get_snowflake_host())
+    put("host", host)
     put("login_timeout", config.get_snowflake_login_timeout())
     put("network_timeout", config.get_snowflake_network_timeout())
     put("socket_timeout", config.get_snowflake_socket_timeout())
@@ -586,7 +615,7 @@ def _snowflake_connection_kwargs(server: Server, run: Run, config: Config) -> di
     # let users opt back in via DATACONTRACT_SNOWFLAKE_CREATE_OBJECT_UDFS=true.
     return dict(
         create_object_udfs=config.get_snowflake_create_object_udfs(default=False),
-        account=config.get_snowflake_account() or server.account,
+        account=account,
         database=config.get_snowflake_database() or server.database,
         schema=config.get_snowflake_schema() or server.schema_,
         **kwargs,
