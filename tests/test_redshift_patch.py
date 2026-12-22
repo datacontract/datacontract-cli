@@ -135,9 +135,10 @@ def test_a_value_of_the_contract_ends_where_redshift_ends_it(orders, value):
         # no backslash before a quote: sent as the Postgres dialect does
         (r"'^\\d{5}$'", r"'^\\d{5}$'"),
         (r"'^\d{5}$'", r"'^\d{5}$'"),
-        (r"$$^\\d{5}$$", r"'^\\d{5}'"),
-        (r"$$^\d{5}$$", r"'^\d{5}'"),
-        (r"$re$it's \d$re$", r"'it''s \d'"),
+        # a backslash is itself in a `$$...$$` string and an escape in a `'...'` one, so it is doubled
+        (r"$$^\\d{5}$$", r"'^\\\\d{5}'"),
+        (r"$$^\d{5}$$", r"'^\\d{5}'"),
+        (r"$re$it's \d$re$", r"'it''s \\d'"),
         (r"E'^\\\\d{5}$'", r"e'^\\d{5}$'"),
         (r"E'a\tb\nc'", r"e'a\tb\nc'"),
         ("E'a\nb'", r"e'a\nb'"),

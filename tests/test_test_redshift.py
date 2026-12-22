@@ -89,10 +89,10 @@ def test_test_redshift_backslash_before_a_quote_does_not_end_a_string(postgres_c
     ]
     contract["schema"][0]["quality"] = [
         {"type": "sql", "query": rf"SELECT COUNT(*) FROM my_table WHERE field_one ~ {pattern}", "mustBe": 10}
-        for pattern in (r"'-\\d{3}-'", r"$$-\\d{3}-$$")
+        for pattern in (r"'-\\d{3}-'", r"$$-\d{3}-$$")
     ]
 
-    run = DataContract(data_contract_str=yaml.safe_dump(contract), filter=r"field_one ~ $$-\\d{3}-$$").test()
+    run = DataContract(data_contract_str=yaml.safe_dump(contract), filter=r"field_one ~ $$-\d{3}-$$").test()
 
     assert {check.name: check.reason for check in run.checks if check.result != ResultEnum.passed} == {}
     assert _psql("SELECT to_regclass('injected') IS NULL") == "t"

@@ -10,7 +10,6 @@ import re
 
 from ibis.backends.sql.compilers.postgres import PostgresCompiler
 from ibis.backends.sql.dialects import Postgres
-from sqlglot import exp
 
 
 class RedshiftOverPostgres(Postgres):
@@ -31,10 +30,6 @@ class RedshiftOverPostgres(Postgres):
             # After an even number of backslashes a quote ends the string whether or not they are escapes.
             text = re.sub(r"(?<!\\)\\+(?='|\Z)", lambda run: run[0] + "\\" * (len(run[0]) % 2), text)
             return super().escape_str(text, *args, **kwargs)
-
-        def rawstring_sql(self, expression):
-            # The inherited method doubles every backslash of a `$$...$$` string when STRING_ESCAPES has one.
-            return self.literal_sql(exp.Literal.string(expression.this))
 
         def bytestring_sql(self, expression):
             # The Postgres tokenizer has already resolved the escapes of an `E'...'` string at this point.
