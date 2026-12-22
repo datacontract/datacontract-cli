@@ -7,15 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-This release includes further security fixes. See the advisories [GHSA-hqj5-vx9g-8r6h](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-hqj5-vx9g-8r6h), [GHSA-jpj2-pw9m-v672](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-jpj2-pw9m-v672) and [GHSA-h3qq-85mv-9c63](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-h3qq-85mv-9c63), as well as the items listed below. Look for items marked as **breaking**.
+## [1.3.1] - 2026-12-22
+
+This release includes further security fixes, in particular for `datacontract api`. See the advisories [GHSA-hqj5-vx9g-8r6h](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-hqj5-vx9g-8r6h), [GHSA-jpj2-pw9m-v672](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-jpj2-pw9m-v672) and [GHSA-h3qq-85mv-9c63](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-h3qq-85mv-9c63) (links will be unlocked shortly after the release), as well as the items listed below. Look for items marked as **breaking**.
 
 ### Changed
 - Errors that offer `--debug` for the full traceback are printed to stderr instead of stdout (#1952)
 
 ### Security
-
-We recommend upgrading, especially if you run `datacontract api` or process contracts from others. 
-
 - `datacontract api`:
   - **breaking:** tests `snowflake` servers only on hosts under `snowflakecomputing.com` or `snowflakecomputing.cn`, or on the host set in `DATACONTRACT_SNOWFLAKE_HOST`
   - applies its checks for untrusted contracts also to the first server when the request names none, to storage locations as DuckDB reads them, and to a posted contract read as the test reads it (@SreeramaYeshwanthGowd)
