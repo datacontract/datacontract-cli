@@ -222,6 +222,7 @@ This release is stricter about the content of data contracts. We recommend upgra
 - `datacontract test`: test API servers whose schemas are served by different endpoints, with an `endpoint` custom property per schema, including relationships across endpoints (#1780)
 - `datacontract import openapi` imports several operations (repeat `--operation`, or pick them from a list in a terminal) (#1780)
 - `datacontract edit --language` shows the editor in English, German, Swedish or French
+- `datacontract import snowflake --lineage` imports upstream column lineage into `transformSourceObjects`, it's slow and experimental
 - `datacontract import avro` and `export avro` keep the `aliases` of fields and of the top-level record (#1744 @lairdman7)
 
 ### Changed
