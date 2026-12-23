@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Support `snowflake-connector-python` up to 5.4, which includes the fix for CVE-2026-123859
+
 ### Fixed
 - `datacontract breaking` and `datacontract changelog` compare each entry of an SLA property listed more than once, such as a freshness per table, instead of only the last one (#1903 @SreeramaYeshwanthGowd)
 
