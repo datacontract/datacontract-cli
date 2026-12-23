@@ -321,3 +321,25 @@ def test_create_checks_temporal_bounds_use_failed_rows():
 
     # A bound that isn't ISO 8601 must not reach the SQL literal
     assert not any(c.field == "shipped_on" and c.type == "field_maximum" for c in checks)
+
+
+def test_model_duplicate_values_names_the_physical_column_of_a_listed_property():
+    contract = OpenDataContractStandard(version="1.0.0", kind="DataContract", apiVersion="v3.1.0", id="t")
+    contract.schema_ = [
+        SchemaObject(
+            name="customers",
+            properties=[SchemaProperty(name="customer_id", physicalName="cust_no")],
+            quality=[
+                DataQuality(metric="duplicateValues", arguments={"properties": ["customer_id", "region"]}, mustBe=0)
+            ],
+        )
+    ]
+
+    (check,) = [
+        check
+        for check in create_checks(contract, Server(server="s", type="postgres"))
+        if check.type == "model_duplicate_values"
+    ]
+
+    (sodacl_checks,) = yaml.safe_load(check.implementation).values()
+    assert list(sodacl_checks[0]) == ['duplicate_count("cust_no", "region") = 0']
