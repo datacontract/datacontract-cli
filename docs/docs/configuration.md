@@ -179,6 +179,7 @@ Every option, by its environment variable name and the matching `Config` field. 
 | `DATACONTRACT_BIGQUERY_IMPERSONATION_ACCOUNT` | `bigquery_impersonation_account` | string |  |
 | `DATACONTRACT_BIGQUERY_LOCATION` | `bigquery_location` | string |  |
 | `DATACONTRACT_BIGQUERY_KMS_KEY_NAME` | `bigquery_kms_key_name` | string |  |
+| `DATACONTRACT_BIGQUERY_INTERVAL_PRECISION` | `bigquery_interval_precision` | string |  |
 | `DATACONTRACT_BIGQUERY_PROJECT` | `bigquery_project` | string | Overrides `project` from the contract's `servers` block |
 | `DATACONTRACT_BIGQUERY_DATASET` | `bigquery_dataset` | string | Overrides `dataset` from the contract's `servers` block |
 
