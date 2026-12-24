@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `datacontract import postgres` and `datacontract test` read an enum column's type as the enum's name instead of `USER-DEFINED`, and the import writes its values as `enum`
+
 ### Security
 - Support `snowflake-connector-python` up to 5.4, which includes the fix for CVE-2026-123859
 

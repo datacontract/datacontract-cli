@@ -324,6 +324,21 @@ def test_imported_contract_passes_test_without_editing():
     assert run.result == ResultEnum.passed
 
 
+def test_import_postgres_reads_enum_columns_as_their_type_with_values():
+    result = _import(schema="enum_types")
+
+    properties = {property.name: property for property in result.schema_[0].properties}
+    status, priority = properties["status"], properties["priority"]
+    assert (status.physicalType, status.logicalType) == ("shipment_status", "string")
+    assert [value.value for value in status.enum] == ["pending", "shipped", "delivered"]
+    assert (priority.physicalType, priority.logicalType) == ("shipment_priority", "string")
+    assert [value.value for value in priority.enum] == ["low", "high"]
+
+    run = DataContract(data_contract_str=result.to_yaml()).test()
+
+    assert run.result == ResultEnum.passed, [(c.name, c.reason) for c in run.checks if c.result != "passed"]
+
+
 def test_import_postgres_imports_all_tables_by_default():
     result = _import()
 

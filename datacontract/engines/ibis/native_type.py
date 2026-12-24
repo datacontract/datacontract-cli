@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 _CATALOG_STRATEGY = {
     "sqlserver": "information_schema",
     "mssql": "information_schema",  # the ODBC/ibis/dbt name for SQL Server
-    "postgres": "information_schema",
+    "postgres": "postgres",
     "redshift": "information_schema",
     "snowflake": "information_schema",
     "databricks": "databricks",
@@ -281,7 +281,7 @@ def _schema_filter(server: Server, column: str = "table_schema") -> str:
     return f" AND upper({column}) = upper({catalog_literal(server, server.schema_)})"
 
 
-def _read_information_schema(con, server: Server, model: str) -> Optional[dict[str, str]]:
+def _read_information_schema(con, server: Server, model: str, data_type: str = "data_type") -> Optional[dict[str, str]]:
     """Standard ``INFORMATION_SCHEMA.COLUMNS`` with separate length/precision.
 
     ``datetime_precision`` is part of the declared type of a timestamp or time
@@ -289,12 +289,21 @@ def _read_information_schema(con, server: Server, model: str) -> Optional[dict[s
     alongside the character and numeric parts.
     """
     query = (
-        "SELECT column_name, data_type, character_maximum_length, "
+        f"SELECT column_name, {data_type}, character_maximum_length, "
         "numeric_precision, numeric_scale, datetime_precision "
         f"FROM INFORMATION_SCHEMA.COLUMNS WHERE upper(table_name) = upper({catalog_literal(server, model)})"
         f"{_schema_filter(server)}"
     )
     return _map_reconstructed(con, query)
+
+
+# Postgres reports ``USER-DEFINED`` as the data_type of every enum and
+# extension type column; ``udt_name`` holds the type's name (``order_status``).
+POSTGRES_DATA_TYPE = "CASE WHEN data_type = 'USER-DEFINED' THEN udt_name ELSE data_type END"
+
+
+def _read_postgres(con, server: Server, model: str) -> Optional[dict[str, str]]:
+    return _read_information_schema(con, server, model, data_type=POSTGRES_DATA_TYPE)
 
 
 def _read_oracle(con, server: Server, model: str) -> Optional[dict[str, str]]:
@@ -455,6 +464,7 @@ def _read_dremio(con, server: Server, model: str) -> Optional[dict[str, str]]:
 
 _READERS = {
     "information_schema": _read_information_schema,
+    "postgres": _read_postgres,
     "oracle": _read_oracle,
     "databricks": _read_databricks,
     "full_type": _read_full_type_information_schema,
