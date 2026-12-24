@@ -382,6 +382,14 @@ schema:
     assert run.result == "passed", [(c.name, c.reason) for c in run.checks if c.result != "passed"]
     assert any("physical type operation_type" in c.name and c.result == "passed" for c in run.checks)
 
+    # Contracts imported before enums were read by name declare USER-DEFINED.
+    run = DataContract(
+        data_contract_str=contract.replace("physicalType: operation_type", "physicalType: USER-DEFINED")
+    ).test()
+
+    assert run.result == "passed", [(c.name, c.reason) for c in run.checks if c.result != "passed"]
+    assert any("physical type USER-DEFINED" in c.name and c.result == "passed" for c in run.checks)
+
 
 def _orders_contract(*queries, must_be=1):
     rules = "".join(

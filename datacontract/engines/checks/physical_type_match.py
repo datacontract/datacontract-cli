@@ -30,6 +30,14 @@ from datacontract.engines.ibis.native_type import strip_exasol_charset
 # Tokens that mean "sqlglot parsed something, but not a type it understands".
 _UNRESOLVED = {exp.DataType.Type.UNKNOWN, exp.DataType.Type.USERDEFINED, exp.DataType.Type.NULL}
 
+# Extension types sqlglot models; every other Postgres type it parses is built in.
+_POSTGRES_EXTENSION_TYPES = {
+    exp.DataType.Type.VECTOR,
+    exp.DataType.Type.GEOMETRY,
+    exp.DataType.Type.GEOGRAPHY,
+    exp.DataType.Type.HSTORE,
+}
+
 
 def _timestamp_family() -> set:
     """Timestamp tokens that differ only by timezone handling.
@@ -319,6 +327,12 @@ def physical_type_matches(
         declared = _normalize_dremio_declared(expected)
     exp_dt = _parse(declared, dialect)
     act_dt = _parse(actual, dialect)
+
+    # Older `datacontract import postgres` runs wrote USER-DEFINED for every enum and extension type column.
+    if _dialect_name(dialect) == "postgres" and _normalize_raw(declared) == "user-defined":
+        if act_dt is None or act_dt.this in _POSTGRES_EXTENSION_TYPES:
+            return True, ""
+        return False, f"expected physical type '{expected}' but the column is '{actual}'"
 
     # When both sides are types sqlglot cannot model (e.g. Oracle ROWID / RAW /
     # INTERVAL), fall back to a string-level comparison so an identical column

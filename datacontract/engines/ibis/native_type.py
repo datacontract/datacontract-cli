@@ -298,12 +298,22 @@ def _read_information_schema(con, server: Server, model: str, data_type: str = "
 
 
 # Postgres reports ``USER-DEFINED`` as the data_type of every enum and
-# extension type column; ``udt_name`` holds the type's name (``order_status``).
-POSTGRES_DATA_TYPE = "CASE WHEN data_type = 'USER-DEFINED' THEN udt_name ELSE data_type END"
+# extension type column; ``udt_name`` holds the type's name (``order_status``)
+# and ``format_type`` its modifiers (``vector(3)``, ``geometry(Point,4326)``).
+POSTGRES_DATA_TYPE = (
+    "CASE WHEN data_type = 'USER-DEFINED' THEN udt_name || coalesce(substring(("
+    "SELECT format_type(atttypid, atttypmod) FROM pg_catalog.pg_attribute "
+    "WHERE attrelid = to_regclass(quote_ident(table_schema) || '.' || quote_ident(table_name)) "
+    "AND attnum = ordinal_position"
+    r") from '\(.*\)$'), '') ELSE data_type END"
+)
 
 
 def _read_postgres(con, server: Server, model: str) -> Optional[dict[str, str]]:
-    return _read_information_schema(con, server, model, data_type=POSTGRES_DATA_TYPE)
+    """Postgres-compatible engines (RisingWave) may lack ``udt_name`` or ``pg_attribute``, so fall back to ``data_type``."""
+    return _read_information_schema(con, server, model, data_type=POSTGRES_DATA_TYPE) or _read_information_schema(
+        con, server, model
+    )
 
 
 def _read_oracle(con, server: Server, model: str) -> Optional[dict[str, str]]:
