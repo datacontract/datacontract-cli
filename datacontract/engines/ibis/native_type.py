@@ -297,15 +297,23 @@ def _read_information_schema(con, server: Server, model: str, data_type: str = "
     return _map_reconstructed(con, query)
 
 
+# A column's type as declared (``timestamp(3) with time zone``, ``numeric(10,2)[]``).
+POSTGRES_FORMAT_TYPE = (
+    "(SELECT format_type(atttypid, atttypmod) FROM pg_catalog.pg_attribute "
+    "WHERE attrelid = to_regclass(quote_ident(table_schema) || '.' || quote_ident(table_name)) "
+    "AND attnum = ordinal_position)"
+)
+
 # Postgres reports ``USER-DEFINED`` as the data_type of every enum and
 # extension type column; ``udt_name`` holds the type's name (``order_status``)
 # and ``format_type`` its modifiers (``vector(3)``, ``geometry(Point,4326)``).
+# It reports ``ARRAY`` for every array column, whose element type only
+# ``format_type`` gives (``text[]``).
 POSTGRES_DATA_TYPE = (
-    "CASE WHEN data_type = 'USER-DEFINED' THEN udt_name || coalesce(substring(("
-    "SELECT format_type(atttypid, atttypmod) FROM pg_catalog.pg_attribute "
-    "WHERE attrelid = to_regclass(quote_ident(table_schema) || '.' || quote_ident(table_name)) "
-    "AND attnum = ordinal_position"
-    r") from '\(.*\)$'), '') ELSE data_type END"
+    f"CASE WHEN data_type = 'USER-DEFINED' THEN udt_name || coalesce(substring({POSTGRES_FORMAT_TYPE}"
+    r" from '\(.*\)$'), '') "
+    f"WHEN data_type = 'ARRAY' THEN coalesce({POSTGRES_FORMAT_TYPE}, data_type) "
+    "ELSE data_type END"
 )
 
 

@@ -339,6 +339,26 @@ def test_import_postgres_reads_enum_columns_as_their_type_with_values():
     assert run.result == ResultEnum.passed, [(c.name, c.reason) for c in run.checks if c.result != "passed"]
 
 
+def test_import_postgres_keeps_declared_precision_array_items_and_not_null_checks():
+    result = _import(schema="type_details")
+
+    properties = {property.name: property for property in result.schema_[0].properties}
+    assert properties["created_at"].physicalType == "timestamp(6) without time zone"
+    assert properties["settled_at"].physicalType == "timestamp(3) with time zone"
+    assert properties["booked_at"].physicalType == "timestamp without time zone"
+    tags, amounts = properties["tags"], properties["amounts"]
+    assert (tags.physicalType, tags.logicalType) == ("text[]", "array")
+    assert (tags.items.physicalType, tags.items.logicalType) == ("text", "string")
+    assert (amounts.physicalType, amounts.logicalType) == ("numeric(10,2)[]", "array")
+    assert (amounts.items.physicalType, amounts.items.logicalType) == ("numeric(10,2)", "number")
+    assert properties["checked"].required is True
+    assert properties["unvalidated"].required is None
+
+    run = DataContract(data_contract_str=result.to_yaml()).test()
+
+    assert run.result == ResultEnum.passed, [(c.name, c.reason) for c in run.checks if c.result != "passed"]
+
+
 def test_import_postgres_imports_all_tables_by_default():
     result = _import()
 

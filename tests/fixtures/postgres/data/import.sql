@@ -175,3 +175,22 @@ CREATE TABLE enum_types.shipments (
 INSERT INTO enum_types.shipments (shipment_id, status, priority) VALUES
     (1, 'shipped', 'high'),
     (2, 'pending', NULL);
+
+CREATE SCHEMA type_details;
+
+CREATE TABLE type_details.movements (
+    movement_id INT PRIMARY KEY,
+    created_at TIMESTAMP(6) NOT NULL,
+    settled_at TIMESTAMPTZ(3),
+    booked_at TIMESTAMP,
+    tags TEXT[],
+    amounts NUMERIC(10, 2)[],
+    checked TEXT CONSTRAINT checked_not_null CHECK (checked IS NOT NULL),
+    unvalidated TEXT
+);
+
+INSERT INTO type_details.movements VALUES
+    (1, '2026-12-24 09:00:00', '2026-12-24 09:00:00+00', NULL, '{fee,card}', '{1.50,2.00}', 'yes', NULL);
+
+ALTER TABLE type_details.movements
+    ADD CONSTRAINT unvalidated_not_null CHECK (unvalidated IS NOT NULL) NOT VALID;

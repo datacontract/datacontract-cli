@@ -391,6 +391,54 @@ schema:
     assert any("physical type USER-DEFINED" in c.name and c.result == "passed" for c in run.checks)
 
 
+@pytest.mark.parametrize("declared, result", [("text[]", "passed"), ("ARRAY", "passed"), ("integer[]", "failed")])
+def test_an_array_column_has_the_physical_type_of_its_elements(postgres_container, monkeypatch, declared, result):
+    monkeypatch.setenv("DATACONTRACT_POSTGRES_USERNAME", postgres.username)
+    monkeypatch.setenv("DATACONTRACT_POSTGRES_PASSWORD", postgres.password)
+    import psycopg2
+
+    with psycopg2.connect(
+        database=postgres.dbname,
+        user=postgres.username,
+        password=postgres.password,
+        host=postgres.get_container_host_ip(),
+        port=postgres.get_exposed_port(5432),
+    ) as connection:
+        connection.cursor().execute(
+            "CREATE SCHEMA IF NOT EXISTS tagging;"
+            "CREATE TABLE IF NOT EXISTS tagging.labels (id bigint PRIMARY KEY, tags text[]);"
+        )
+    contract = f"""apiVersion: v3.2.0
+kind: DataContract
+id: postgres-array
+name: Postgres array
+version: 1.0.0
+status: active
+servers:
+  - server: production
+    type: postgres
+    host: localhost
+    port: {postgres.get_exposed_port(5432)}
+    database: {postgres.dbname}
+    schema: tagging
+schema:
+  - name: labels
+    properties:
+      - name: id
+        logicalType: integer
+        physicalType: bigint
+      - name: tags
+        logicalType: array
+        physicalType: {declared}
+        items:
+          logicalType: string
+"""
+
+    run = DataContract(data_contract_str=contract).test()
+
+    assert [c.result for c in run.checks if "has physical type" in c.name and c.field == "tags"] == [result]
+
+
 def _orders_contract(*queries, must_be=1):
     rules = "".join(
         f"""      - type: sql

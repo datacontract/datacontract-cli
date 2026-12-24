@@ -26,7 +26,11 @@ from open_data_contract_standard.model import (
 )
 
 from datacontract.config import Config
-from datacontract.engines.ibis.native_type import POSTGRES_DATA_TYPE, reconstruct_native_type
+from datacontract.engines.ibis.native_type import (
+    POSTGRES_DATA_TYPE,
+    POSTGRES_FORMAT_TYPE,
+    reconstruct_native_type,
+)
 from datacontract.imports.importer import Importer
 from datacontract.imports.odcs_helper import (
     create_odcs,
@@ -40,6 +44,12 @@ from datacontract.model.exceptions import DataContractException
 
 DEFAULT_PORT = 5432
 DEFAULT_SCHEMA = "public"
+_DATETIME_TYPES = {
+    "timestamp without time zone",
+    "timestamp with time zone",
+    "time without time zone",
+    "time with time zone",
+}
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +75,7 @@ _COLUMNS_QUERY = f"""
     SELECT table_name,
            column_name,
            {POSTGRES_DATA_TYPE} AS data_type,
+           {POSTGRES_FORMAT_TYPE} AS declared_type,
            udt_schema,
            udt_name,
            character_maximum_length,
@@ -94,6 +105,26 @@ _ENUM_VALUES_QUERY = """
         SELECT udt_schema, udt_name FROM information_schema.columns WHERE table_schema = %s
     )
     ORDER BY namespace.nspname, type.typname, enum.enumsortorder
+"""
+
+# Columns kept non-null by a validated `CHECK (column IS NOT NULL)`, which information_schema
+# reports as nullable; online migrations add one before, or instead of, SET NOT NULL.
+_NOT_NULL_CHECKS_QUERY = """
+    SELECT relation.relname AS table_name,
+           attribute.attname AS column_name
+    FROM pg_catalog.pg_constraint AS con
+    JOIN pg_catalog.pg_class AS relation
+      ON relation.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace AS namespace
+      ON namespace.oid = relation.relnamespace
+    JOIN pg_catalog.pg_attribute AS attribute
+      ON attribute.attrelid = con.conrelid
+     AND attribute.attnum = con.conkey[1]
+    WHERE con.contype = 'c'
+      AND con.convalidated
+      AND cardinality(con.conkey) = 1
+      AND namespace.nspname = %s
+      AND pg_catalog.pg_get_constraintdef(con.oid) = 'CHECK ((' || quote_ident(attribute.attname) || ' IS NOT NULL))'
 """
 
 _INFORMATION_SCHEMA_PRIMARY_KEYS_QUERY = """
@@ -225,6 +256,10 @@ def import_postgres_from_connector(
             else information_schema_primary_key_rows or []
         )
         foreign_key_rows = _fetch(connection, _FOREIGN_KEYS_QUERY, (schema,), optional=True)
+        not_null_checks = {
+            (row["table_name"], row["column_name"])
+            for row in _fetch(connection, _NOT_NULL_CHECKS_QUERY, (schema,), optional=True) or []
+        }
         enum_values = {}
         for row in _fetch(connection, _ENUM_VALUES_QUERY, (schema,), optional=True) or []:
             enum_values.setdefault((row["type_schema"], row["type_name"]), []).append(row["value"])
@@ -293,7 +328,7 @@ def import_postgres_from_connector(
             ),
         )
     odcs.schema_ = [
-        _create_schema(table, column_rows, primary_key_rows, selected_foreign_key_rows, enum_values)
+        _create_schema(table, column_rows, primary_key_rows, selected_foreign_key_rows, enum_values, not_null_checks)
         for table in sorted(selected, key=lambda row: row["table_name"].lower())
     ]
     report_unmapped_types(odcs)
@@ -367,6 +402,7 @@ def _create_schema(
     primary_key_rows: List[Dict[str, Any]],
     foreign_key_rows: List[Dict[str, Any]],
     enum_values: Dict[tuple, List[str]],
+    not_null_checks: Optional[set] = None,
 ) -> SchemaObject:
     table_name = table["table_name"]
     primary_keys = {
@@ -395,7 +431,13 @@ def _create_schema(
                 )
             )
     properties = [
-        _create_property(row, primary_keys, relationships.get(row["column_name"]), enum_values)
+        _create_property(
+            row,
+            primary_keys,
+            relationships.get(row["column_name"]),
+            enum_values,
+            (table_name, row["column_name"]) in (not_null_checks or set()),
+        )
         for row in column_rows
         if row["table_name"] == table_name
     ]
@@ -415,25 +457,40 @@ def _create_property(
     primary_keys: Dict[str, int],
     relationships: Optional[List[Relationship]] = None,
     enum_values: Optional[Dict[tuple, List[str]]] = None,
+    checked_not_null: bool = False,
 ) -> SchemaProperty:
     name = row["column_name"]
     max_length = row.get("character_maximum_length")
     precision = row.get("numeric_precision")
     scale = row.get("numeric_scale")
-    physical_type = reconstruct_native_type(row.get("data_type"), max_length, precision, scale)
+    if row.get("data_type") in _DATETIME_TYPES and row.get("declared_type"):
+        # information_schema reports a precision of 6 for every timestamp; only format_type shows the declared one.
+        physical_type = row["declared_type"]
+    else:
+        physical_type = reconstruct_native_type(row.get("data_type"), max_length, precision, scale)
     values = (enum_values or {}).get((row.get("udt_schema"), row.get("udt_name")))
-    logical_type, format = ("string", None) if values else map_type_from_sql(physical_type)
+    items = None
+    if physical_type and physical_type.endswith("[]"):
+        item_type = physical_type.removesuffix("[]")
+        logical_type, format = "array", None
+        items = create_property(name="items", logical_type=map_type_from_sql(item_type)[0], physical_type=item_type)
+    elif values:
+        logical_type, format = "string", None
+    else:
+        logical_type, format = map_type_from_sql(physical_type)
     dimensions, element_type = vector_from_type(physical_type) if logical_type == "vector" else (None, None)
     # Precision/scale describe the declared type of decimals only; for integers
     # Postgres still reports a numeric_precision, which is not part of the type.
-    is_decimal = physical_type is not None and physical_type.lower().startswith(("decimal", "numeric"))
+    is_decimal = (
+        items is None and physical_type is not None and physical_type.lower().startswith(("decimal", "numeric"))
+    )
 
     return create_property(
         name=name,
         logical_type=logical_type,
         physical_type=physical_type,
         description=_clean(row.get("remarks")),
-        required=row.get("is_nullable") == "NO" or None,
+        required=row.get("is_nullable") == "NO" or checked_not_null or None,
         primary_key=name in primary_keys or None,
         primary_key_position=primary_keys.get(name),
         max_length=max_length,
@@ -444,6 +501,7 @@ def _create_property(
         element_type=element_type,
         relationships=relationships,
         enum=values,
+        items=items,
     )
 
 
