@@ -95,6 +95,7 @@ This release is stricter about the content of data contracts. We recommend upgra
 - `datacontract test` and `datacontract export sodacl` read a server `format` in any case, such as `CSV`, like its lower-case spelling (#1877 @SreeramaYeshwanthGowd)
 - `datacontract breaking` grades changes to tables and columns named `quality`, `relationships`, `required` or `physicalName` like any other table or column, instead of missing them or failing (#1878 @SreeramaYeshwanthGowd)
 - `datacontract import databricks` writes `physicalType: view` for views, materialized views and metric views, instead of `table` (#1895 @keithSchumacher)
+-  `datacontract import parquet` creates nested `properties` for struct fields and `items` for list elements, instead of only the type name
 
 ## [1.2.12] - 2026-12-03
 

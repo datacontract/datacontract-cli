@@ -73,12 +73,27 @@ schema:
   - name: struct_field
     physicalType: STRUCT
     logicalType: object
+    properties:
+    - name: a
+      physicalType: INT32
+      logicalType: integer
+    - name: b
+      physicalType: STRING
+      logicalType: string
   - name: array_field
     physicalType: LIST
     logicalType: array
+    items:
+      name: items
+      physicalType: INT32
+      logicalType: integer
   - name: list_field
     physicalType: LIST
     logicalType: array
+    items:
+      name: items
+      physicalType: INT32
+      logicalType: integer
   - name: map_field
     physicalType: MAP
     logicalType: map
