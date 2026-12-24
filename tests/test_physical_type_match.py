@@ -486,7 +486,18 @@ def test_hive_types_in_the_dialect_ibis_compiles_hive_queries_to(declared, actua
 
 @pytest.mark.parametrize(
     "actual, matches",
-    [("order_status", True), ("citext", True), ("vector(3)", True), ("geometry(Point,4326)", True), ("integer", False)],
+    [
+        ("order_status", True),
+        ("citext", True),
+        ("vector(3)", True),
+        ("geometry(Point,4326)", True),
+        ("datetime", True),
+        ("string", True),
+        ("integer", False),
+        ("timestamp(3) without time zone", False),
+        ("numeric(10,2)", False),
+        ("text[]", False),
+    ],
 )
 def test_postgres_user_defined_matches_enum_and_extension_types(actual, matches):
     assert physical_type_matches("USER-DEFINED", actual, "postgres")[0] is matches

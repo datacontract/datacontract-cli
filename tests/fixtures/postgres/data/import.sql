@@ -178,6 +178,9 @@ INSERT INTO enum_types.shipments (shipment_id, status, priority) VALUES
 
 CREATE SCHEMA type_details;
 
+CREATE DOMAIN type_details.cutoff_ts AS TIMESTAMP(3);
+CREATE DOMAIN type_details.fee_amounts AS NUMERIC(10, 2)[];
+
 CREATE TABLE type_details.movements (
     movement_id INT PRIMARY KEY,
     created_at TIMESTAMP(6) NOT NULL,
@@ -186,11 +189,14 @@ CREATE TABLE type_details.movements (
     tags TEXT[],
     amounts NUMERIC(10, 2)[],
     checked TEXT CONSTRAINT checked_not_null CHECK (checked IS NOT NULL),
-    unvalidated TEXT
+    unvalidated TEXT,
+    cutoff_at type_details.cutoff_ts,
+    fees type_details.fee_amounts
 );
 
 INSERT INTO type_details.movements VALUES
-    (1, '2026-12-24 09:00:00', '2026-12-24 09:00:00+00', NULL, '{fee,card}', '{1.50,2.00}', 'yes', NULL);
+    (1, '2026-12-24 09:00:00', '2026-12-24 09:00:00+00', NULL, '{fee,card}', '{1.50,2.00}', 'yes', NULL,
+     '2026-12-24 09:00:00', '{0.50}');
 
 ALTER TABLE type_details.movements
     ADD CONSTRAINT unvalidated_not_null CHECK (unvalidated IS NOT NULL) NOT VALID;

@@ -30,13 +30,24 @@ from datacontract.engines.ibis.native_type import strip_exasol_charset
 # Tokens that mean "sqlglot parsed something, but not a type it understands".
 _UNRESOLVED = {exp.DataType.Type.UNKNOWN, exp.DataType.Type.USERDEFINED, exp.DataType.Type.NULL}
 
-# Extension types sqlglot models; every other Postgres type it parses is built in.
-_POSTGRES_EXTENSION_TYPES = {
-    exp.DataType.Type.VECTOR,
-    exp.DataType.Type.GEOMETRY,
-    exp.DataType.Type.GEOGRAPHY,
-    exp.DataType.Type.HSTORE,
-}
+# The pg_catalog types, as information_schema and format_type name them; every other type is user-defined.
+_POSTGRES_BUILT_IN_TYPES = {
+    "aclitem", "bigint", "bit", "bit varying", "boolean", "box", "bytea", '"char"', "character",
+    "character varying", "cid", "cidr", "circle", "date", "datemultirange", "daterange", "double precision",
+    "gtsvector", "inet", "int4multirange", "int4range", "int8multirange", "int8range", "integer", "interval",
+    "json", "jsonb", "jsonpath", "line", "lseg", "macaddr", "macaddr8", "money", "name", "numeric",
+    "nummultirange", "numrange", "oid", "path", "pg_lsn", "pg_snapshot", "point", "polygon", "real",
+    "refcursor", "regclass", "regcollation", "regconfig", "regdictionary", "regnamespace", "regoper",
+    "regoperator", "regproc", "regprocedure", "regrole", "regtype", "smallint", "text", "tid",
+    "timestamp without time zone", "timestamp with time zone", "time without time zone", "time with time zone",
+    "tsmultirange", "tsquery", "tsrange", "tstzmultirange", "tstzrange", "tsvector", "txid_snapshot", "uuid",
+    "xid", "xid8", "xml", "array",
+}  # fmt: skip
+
+
+def _is_postgres_user_defined(type_str: str) -> bool:
+    name = re.sub(r"\s+", " ", re.sub(r"\([^)]*\)", "", _normalize_raw(type_str))).strip()
+    return not name.endswith("[]") and name not in _POSTGRES_BUILT_IN_TYPES
 
 
 def _timestamp_family() -> set:
@@ -330,7 +341,7 @@ def physical_type_matches(
 
     # Older `datacontract import postgres` runs wrote USER-DEFINED for every enum and extension type column.
     if _dialect_name(dialect) == "postgres" and _normalize_raw(declared) == "user-defined":
-        if act_dt is None or act_dt.this in _POSTGRES_EXTENSION_TYPES:
+        if _is_postgres_user_defined(actual):
             return True, ""
         return False, f"expected physical type '{expected}' but the column is '{actual}'"
 

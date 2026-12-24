@@ -353,10 +353,25 @@ def test_import_postgres_keeps_declared_precision_array_items_and_not_null_check
     assert (amounts.items.physicalType, amounts.items.logicalType) == ("numeric(10,2)", "number")
     assert properties["checked"].required is True
     assert properties["unvalidated"].required is None
+    cutoff_at, fees = properties["cutoff_at"], properties["fees"]
+    assert (cutoff_at.physicalType, cutoff_at.logicalType) == ("timestamp(3) without time zone", "timestamp")
+    assert (fees.physicalType, fees.logicalType) == ("numeric(10,2)[]", "array")
+    assert (fees.items.physicalType, fees.items.logicalType) == ("numeric(10,2)", "number")
 
     run = DataContract(data_contract_str=result.to_yaml()).test()
 
     assert run.result == ResultEnum.passed, [(c.name, c.reason) for c in run.checks if c.result != "passed"]
+
+
+def test_import_postgres_falls_back_to_plain_data_types_when_the_type_details_query_fails(monkeypatch):
+    monkeypatch.setattr(postgres_importer, "_COLUMNS_QUERY", "SELECT 1 / 0")
+
+    result = _import(schema="type_details")
+
+    properties = {property.name: property for property in result.schema_[0].properties}
+    assert properties["created_at"].physicalType == "timestamp without time zone"
+    assert properties["tags"].physicalType == "ARRAY"
+    assert properties["checked"].required is True
 
 
 def test_import_postgres_imports_all_tables_by_default():

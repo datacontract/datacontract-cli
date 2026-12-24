@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `datacontract import postgres` and `datacontract test` read an enum or extension type column's type as the type's name with its modifiers (`order_status`, `vector(3)`) instead of `USER-DEFINED`, and the import writes an enum's values as `enum`. A `physicalType: USER-DEFINED` from an earlier import still matches these columns
-- `datacontract import postgres` keeps a timestamp's or time's declared precision (`timestamp(6) without time zone`), writes an array column as `text[]` with `logicalType: array` and its element type as `items`, and reads a validated `CHECK (column IS NOT NULL)` as `required`
+- `datacontract import postgres` keeps a timestamp's or time's declared precision (`timestamp(6) without time zone`), writes an array column as `text[]` with `logicalType: array` and its element type as `items`, and reads a validated `CHECK (column IS NOT NULL)` as `required`. A domain column gets its domain's base type, and an engine without `udt_name` or `pg_attribute` (RisingWave) falls back to the plain `data_type`
 - `datacontract test` checks an array column's element type (`text[]`) instead of reading every array as `ARRAY`. A `physicalType: ARRAY` from an earlier import still matches these columns
 
 ### Security

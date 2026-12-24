@@ -38,7 +38,7 @@ servers:
 
 An enum column's `physicalType` is the name of its enum type (`order_status`), with `logicalType: string` and the enum's values, in their declared order, as `enum`. An extension type column keeps its modifiers (`vector(3)`, `geometry(Point,4326)`).
 
-A timestamp or time column keeps the precision it was declared with (`timestamp(6) without time zone`, `time(0) without time zone`); one declared without stays `timestamp without time zone`. An array column's `physicalType` is its element type followed by `[]` (`text[]`, `numeric(10,2)[]`), with `logicalType: array` and the element type as `items`. A column kept non-null by a validated `CHECK (column IS NOT NULL)` is `required`, like one declared `NOT NULL`; a `NOT VALID` check is not.
+A timestamp or time column keeps the precision it was declared with (`timestamp(6) without time zone`, `time(0) without time zone`); one declared without stays `timestamp without time zone`. An array column's `physicalType` is its element type followed by `[]` (`text[]`, `numeric(10,2)[]`), with `logicalType: array` and the element type as `items`. A column kept non-null by a validated `CHECK (column IS NOT NULL)` is `required`, like one declared `NOT NULL`; a `NOT VALID` check is not. A domain column's `physicalType` is its domain's base type (`timestamp(3) without time zone` for `CREATE DOMAIN created_ts AS timestamp(3)`).
 
 `datacontract import sql --dialect postgres` maps DDL types as follows; the normalized SQL type is kept as `physicalType`.
 
