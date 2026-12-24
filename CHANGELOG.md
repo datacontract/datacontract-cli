@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `datacontract export sql` with the MySQL and Postgres dialects writes the foreign keys of `relationships` (#1811 @SreeramaYeshwanthGowd)
+
+### Changed
+- `datacontract export sqlalchemy` uses the server's types for `physicalType` with `--server`, writes `ForeignKey`s, and compiles strings without `maxLength` on MySQL (#1811 @SreeramaYeshwanthGowd)
+  - **breaking:** with `--server` on a MySQL or Postgres server, a column has the type of its `physicalType`, such as `LONGTEXT`, instead of the logical type
+
 ### Security
 - Support `snowflake-connector-python` up to 5.4, which includes the fix for CVE-2026-123859
 

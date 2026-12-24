@@ -113,6 +113,124 @@ CREATE TABLE `orders` (
     assert actual == expected
 
 
+def test_to_sql_ddl_mysql_foreign_keys():
+    actual = DataContract(
+        data_contract_str="""
+apiVersion: v3.1.0
+kind: DataContract
+id: mysql-foreign-keys
+name: MySQL Foreign Keys
+version: 1.0.0
+status: active
+schema:
+- name: order_lines
+  relationships:
+  - from: [order_lines.order_id, order_lines.line_no]
+    to: [shipments.order_id, shipments.line_no]
+  properties:
+  - name: order_id
+    logicalType: integer
+    relationships:
+    - to: orders.id
+  - name: line_no
+    logicalType: integer
+    relationships:
+    - to: open_shipments.line_no
+- name: orders
+  properties:
+  - name: id
+    physicalName: order_id
+    logicalType: integer
+    primaryKey: true
+- name: shipments
+  properties:
+  - name: order_id
+    logicalType: integer
+    primaryKey: true
+    primaryKeyPosition: 1
+  - name: line_no
+    logicalType: integer
+    primaryKey: true
+    primaryKeyPosition: 2
+- name: open_shipments
+  physicalType: view
+  properties:
+  - name: line_no
+    logicalType: integer
+    transformSourceObjects: [shipments.line_no]
+"""
+    ).export("sql", sql_server_type="mysql")
+    expected = """
+-- Data Contract: mysql-foreign-keys
+-- SQL Dialect: mysql
+CREATE TABLE `order_lines` (
+  `order_id` int,
+  `line_no` int
+);
+CREATE TABLE `orders` (
+  `order_id` int primary key
+);
+CREATE TABLE `shipments` (
+  `order_id` int,
+  `line_no` int,
+  CONSTRAINT pk_shipments PRIMARY KEY (`order_id`, `line_no`)
+);
+CREATE OR REPLACE VIEW `open_shipments` AS
+SELECT
+  `line_no`
+FROM shipments;
+ALTER TABLE `order_lines` ADD FOREIGN KEY (`order_id`, `line_no`) REFERENCES `shipments` (`order_id`, `line_no`);
+ALTER TABLE `order_lines` ADD FOREIGN KEY (`order_id`) REFERENCES `orders` (`order_id`);
+""".strip()
+    assert actual == expected
+
+
+def test_to_sql_ddl_postgres_foreign_keys(caplog):
+    actual = DataContract(
+        data_contract_str="""
+apiVersion: v3.1.0
+kind: DataContract
+id: postgres-foreign-keys
+name: Postgres Foreign Keys
+version: 1.0.0
+status: active
+schema:
+- name: order_lines
+  properties:
+  - name: order_id
+    logicalType: integer
+    relationships:
+    - to: orders.id
+  - name: order_status
+    logicalType: string
+    relationships:
+    - to: orders.status
+- name: orders
+  properties:
+  - name: id
+    logicalType: integer
+    primaryKey: true
+  - name: status
+    logicalType: string
+"""
+    ).export("sql", sql_server_type="postgres")
+    expected = """
+-- Data Contract: postgres-foreign-keys
+-- SQL Dialect: postgres
+CREATE TABLE order_lines (
+  order_id integer,
+  order_status text
+);
+CREATE TABLE orders (
+  id integer primary key,
+  status text
+);
+ALTER TABLE order_lines ADD FOREIGN KEY (order_id) REFERENCES orders (id);
+""".strip()
+    assert actual == expected
+    assert "order_lines (order_status) to orders (status) is not exported" in caplog.text
+
+
 def test_to_sql_ddl_mysql_quotes_reserved_words():
     actual = DataContract(
         data_contract_str="""
