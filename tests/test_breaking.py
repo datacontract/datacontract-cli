@@ -402,6 +402,41 @@ def _keyed(*names):
             id="freshness-schema-only-unchecked",
         ),
         pytest.param(
+            _contract(_with_customers(), sla=_freshness(1) + _freshness(24, element="customers.id")),
+            _contract(_with_customers(), sla=_freshness(48) + _freshness(24, element="customers.id")),
+            {Direction.LOOSENS},
+            id="repeated-freshness-longer",
+        ),
+        pytest.param(
+            _contract(_with_customers(), sla=_freshness(1)),
+            _contract(_with_customers(), sla=_freshness(1) + _freshness(24, element="customers.id")),
+            {Direction.TIGHTENS},
+            id="freshness-added-for-another-table",
+        ),
+        pytest.param(
+            _contract(_with_customers(), sla=_freshness(1) + _freshness(24, element="customers.id")),
+            _contract(_with_customers(), sla=_freshness(1)),
+            {Direction.LOOSENS},
+            id="freshness-removed-for-another-table",
+        ),
+        pytest.param(
+            _contract(_with_customers(), sla=_freshness(1) + _freshness(24, element="customers.id")),
+            _contract(
+                _with_customers(),
+                sla=[{**_freshness(1)[0], "id": "orders_freshness"}] + _freshness(24, element="customers.id"),
+            ),
+            set(),
+            id="repeated-freshness-id-added",
+        ),
+        pytest.param(
+            _contract(_with_customers(), sla=_freshness(1) + _freshness(24, element="customers.id")),
+            _contract(
+                _with_customers(), sla=_freshness(1, element="orders.id") + _freshness(24, element="customers.id")
+            ),
+            {Direction.LOOSENS, Direction.TIGHTENS},
+            id="repeated-freshness-moved-to-another-column",
+        ),
+        pytest.param(
             _contract(sla=[{"property": "latency", "value": "1s"}]),
             _contract(sla=[{"property": "latency", "value": "5s"}]),
             set(),

@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Support `snowflake-connector-python` up to 5.4, which includes the fix for CVE-2026-123859
 
+### Fixed
+- `datacontract breaking` and `datacontract changelog` compare each entry of an SLA property listed more than once, such as a freshness per table, instead of only the last one (#1903 @SreeramaYeshwanthGowd)
+
 ## [1.3.1] - 2026-12-22
 
 This release includes further security fixes, in particular for `datacontract api`. See the advisories [GHSA-hqj5-vx9g-8r6h](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-hqj5-vx9g-8r6h), [GHSA-jpj2-pw9m-v672](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-jpj2-pw9m-v672) and [GHSA-h3qq-85mv-9c63](https://github.com/datacontract/datacontract-cli/security/advisories/GHSA-h3qq-85mv-9c63) (links will be unlocked shortly after the release), as well as the items listed below. Look for items marked as **breaking**.

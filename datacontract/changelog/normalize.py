@@ -43,7 +43,7 @@ Example (schema list, inserting "customers" before "orders"):
 Current hardcoded natural keys:
 schema[]                                SchemaObject   -> .name     (required: [name])
 schema[].properties[]                   SchemaProperty -> .name     (required: [name], recursive)
-slaProperties[]                          SLAProperty    -> .property
+slaProperties[]                          SLAProperty    -> .property; repeated: property.element (or .id), paired by normalize_pair
 slaProperties[].customProperties[]       CustomProperty -> .property
 slaProperties[].authoritativeDefinitions[] AuthoritativeDefinition -> .url
 schema[].properties[].enum[]             EnumValue      -> .value (or .id)
@@ -107,6 +107,44 @@ def _normalize_keyed(items: list[dict], *keys: str) -> dict:
         key = next((str(item[k]) for k in keys if item.get(k) is not None), None) or f"[{i}]"
         result[key] = item
     return result
+
+
+def _repeated_sla_key(prop: str, entry: dict) -> str | None:
+    """The key of an SLA property listed more than once: property and element, else property and id.
+
+    The element comes first, so adding an id to an entry keeps its key.
+    """
+    detail = entry.get("element") or entry.get("id")
+    return f"{prop}.{detail}" if detail else None
+
+
+def _normalize_sla_properties(items: list[dict]) -> dict:
+    """Key SLA properties by .property, and one listed more than once by _repeated_sla_key."""
+    names = [item.get("property") for item in items]
+    result = {}
+    for i, item in enumerate(items):
+        prop = item.get("property")
+        entry = {k: v for k, v in item.items() if k != "property"}
+        if prop is None:
+            key = f"[{i}]"
+        elif names.count(prop) == 1:
+            key = prop
+        else:
+            key = _repeated_sla_key(prop, entry)
+            if key is None or key in result:
+                # Neither element nor id, or the same one twice: keep the position.
+                key = f"{prop}.[{i}]"
+        result[key] = entry
+    return result
+
+
+def _pair_sla_properties(slas1: dict, slas2: dict):
+    """Key a property listed once like the same property repeated in the other version, so its entry stays paired."""
+    for slas, other in ((slas1, slas2), (slas2, slas1)):
+        for prop in [prop for prop in slas if prop not in other]:
+            repeated_key = _repeated_sla_key(prop, slas[prop])
+            if repeated_key in other and repeated_key not in slas:
+                slas[repeated_key] = slas.pop(prop)
 
 
 def _normalize_context(context) -> object:
@@ -225,7 +263,7 @@ def normalize(contract: dict) -> dict:
         out["schema"] = normalized_schema
 
     if "slaProperties" in out and isinstance(out["slaProperties"], list):
-        sla_properties = _normalize_by(out["slaProperties"], "property")
+        sla_properties = _normalize_sla_properties(out["slaProperties"])
         for entry in sla_properties.values():
             if isinstance(entry.get("customProperties"), list):
                 entry["customProperties"] = _normalize_by(entry["customProperties"], "property")
@@ -280,9 +318,11 @@ def normalize(contract: dict) -> dict:
 
 
 def normalize_pair(v1: dict, v2: dict) -> tuple[dict, dict]:
-    """Normalize two versions of a contract, giving each quality rule the same key in both."""
+    """Normalize two versions of a contract, giving each quality rule and SLA property the same key in both."""
     n1, n2 = normalize(v1), normalize(v2)
     _pair_owners(n1.get("schema"), n2.get("schema"))
+    if isinstance(n1.get("slaProperties"), dict) and isinstance(n2.get("slaProperties"), dict):
+        _pair_sla_properties(n1["slaProperties"], n2["slaProperties"])
     return n1, n2
 
 
