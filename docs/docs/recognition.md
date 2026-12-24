@@ -8,7 +8,7 @@ description: "Industry recognition of the Data Contract CLI, and blog posts and 
 
 This page lists public sources where organizations say they use the Data Contract CLI, plus the reviews it has received. All sources were checked in October 2026.
 
-Do you use the CLI and write about it? [Open a pull request](https://github.com/datacontract/datacontract-cli/edit/main/docs/docs/recognition.md) to add your blog post or repository.
+Do you use the CLI and write about it? [Create an issue](https://github.com/datacontract/datacontract-cli/issues/new) with the link, and we will add your blog post or repository.
 
 ## Industry recognition
 
