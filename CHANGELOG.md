@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- `datacontract import postgres` and `datacontract test` read an enum or extension type column's type as the type's name with its modifiers (`order_status`, `vector(3)`) instead of `USER-DEFINED`, and the import writes an enum's values as `enum`. A `physicalType: USER-DEFINED` from an earlier import still matches these columns
+- `datacontract import postgres` and `datacontract test` read an enum or extension type column's type as the type's name with its modifiers (`order_status`, `vector(3)`) instead of `USER-DEFINED`, and the import writes an enum's values as `enum`. A `physicalType: USER-DEFINED` from an earlier import still matches these columns, and an engine without `udt_name` (RisingWave) falls back to the plain `data_type`
 
 ### Security
 - Support `snowflake-connector-python` up to 5.4, which includes the fix for CVE-2026-123859

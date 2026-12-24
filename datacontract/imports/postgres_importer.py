@@ -57,16 +57,16 @@ _TABLES_QUERY = """
     WHERE table_schema = %s
 """
 
+
 # Postgres reports the type in parts (base type plus length / precision / scale).
 # reconstruct_native_type() reassembles them exactly as the test path reads them
 # back from information_schema, so an imported physicalType matches on the first
 # `datacontract test`.
-_COLUMNS_QUERY = f"""
+def _columns_query(data_type: str, type_details: str) -> str:
+    return f"""
     SELECT table_name,
            column_name,
-           {POSTGRES_DATA_TYPE} AS data_type,
-           udt_schema,
-           udt_name,
+           {data_type} AS data_type,{type_details}
            character_maximum_length,
            numeric_precision,
            numeric_scale,
@@ -79,6 +79,16 @@ _COLUMNS_QUERY = f"""
     WHERE table_schema = %s
     ORDER BY table_name, ordinal_position
 """
+
+
+_COLUMNS_QUERY = _columns_query(
+    POSTGRES_DATA_TYPE,
+    """
+           udt_schema,
+           udt_name,""",
+)
+# Postgres-compatible engines (RisingWave) may lack udt_name or pg_attribute.
+_PLAIN_COLUMNS_QUERY = _columns_query("data_type", "")
 
 # The values of the enum types the schema's columns use, in their declared order.
 _ENUM_VALUES_QUERY = """
@@ -214,7 +224,9 @@ def import_postgres_from_connector(
     connection = postgres_connection(host=host, port=port, database=database, config=config)
     try:
         table_rows = _fetch(connection, _TABLES_QUERY, (schema,))
-        column_rows = _fetch(connection, _COLUMNS_QUERY, (schema,))
+        column_rows = _fetch(connection, _COLUMNS_QUERY, (schema,), optional=True)
+        if column_rows is None:
+            column_rows = _fetch(connection, _PLAIN_COLUMNS_QUERY, (schema,))
         information_schema_primary_key_rows = _fetch(
             connection, _INFORMATION_SCHEMA_PRIMARY_KEYS_QUERY, (schema,), optional=True
         )

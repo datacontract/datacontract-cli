@@ -339,6 +339,16 @@ def test_import_postgres_reads_enum_columns_as_their_type_with_values():
     assert run.result == ResultEnum.passed, [(c.name, c.reason) for c in run.checks if c.result != "passed"]
 
 
+def test_import_postgres_falls_back_to_plain_data_types_when_the_type_details_query_fails(monkeypatch):
+    monkeypatch.setattr(postgres_importer, "_COLUMNS_QUERY", "SELECT 1 / 0")
+
+    result = _import(schema="enum_types")
+
+    properties = {property.name: property for property in result.schema_[0].properties}
+    assert (properties["status"].physicalType, properties["status"].enum) == ("USER-DEFINED", None)
+    assert properties["shipment_id"].physicalType == "integer"
+
+
 def test_import_postgres_imports_all_tables_by_default():
     result = _import()
 
