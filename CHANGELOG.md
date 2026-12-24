@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add a local invoice-to-cash contract example under `examples/` that checks payment IDs, invoice links, currencies and the lag between extract and snapshot dates (#1954)
+
 ### Security
 - Support `snowflake-connector-python` up to 5.4, which includes the fix for CVE-2026-123859
 

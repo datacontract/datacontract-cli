@@ -1,0 +1,4 @@
+payment_id,invoice_id,currency,paid_minor_units
+PAY-1001,INV-1001,USD,4000
+PAY-1002,INV-1001,USD,1250
+PAY-1003,INV-1002,EUR,9900
