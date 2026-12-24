@@ -270,7 +270,9 @@ def get_field_type(prop: SchemaProperty) -> types.IcebergType:
             return types.DoubleType()
         if physical_type in ["boolean", "bool"]:
             return types.BooleanType()
-        if physical_type in ["timestamp", "timestamp_tz"]:
+        if physical_type == "timestamp":
+            return _timestamp_type(prop)
+        if physical_type == "timestamp_tz":
             return types.TimestamptzType()
         if physical_type == "timestamp_ntz":
             return types.TimestampType()
@@ -292,8 +294,15 @@ def get_field_type(prop: SchemaProperty) -> types.IcebergType:
         case "boolean":
             return types.BooleanType()
         case "timestamp":
-            return types.TimestamptzType()
+            return _timestamp_type(prop)
         case "date":
             return types.DateType()
         case _:
             return types.BinaryType()
+
+
+def _timestamp_type(prop: SchemaProperty) -> types.IcebergType:
+    """A timestamp is an instant unless its logicalTypeOptions say it has no time zone."""
+    if _get_logical_type_option(prop, "timezone") is False:
+        return types.TimestampType()
+    return types.TimestamptzType()
