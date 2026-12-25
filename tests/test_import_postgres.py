@@ -324,6 +324,66 @@ def test_imported_contract_passes_test_without_editing():
     assert run.result == ResultEnum.passed
 
 
+def test_import_postgres_reads_enum_columns_as_their_type_with_values():
+    result = _import(schema="enum_types")
+
+    properties = {property.name: property for property in result.schema_[0].properties}
+    status, priority = properties["status"], properties["priority"]
+    assert (status.physicalType, status.logicalType) == ("shipment_status", "string")
+    assert [value.value for value in status.enum] == ["pending", "shipped", "delivered"]
+    assert (priority.physicalType, priority.logicalType) == ("shipment_priority", "string")
+    assert [value.value for value in priority.enum] == ["low", "high"]
+
+    run = DataContract(data_contract_str=result.to_yaml()).test()
+
+    assert run.result == ResultEnum.passed, [(c.name, c.reason) for c in run.checks if c.result != "passed"]
+
+
+def test_import_postgres_keeps_declared_precision_array_items_and_not_null_checks():
+    result = _import(schema="type_details")
+
+    properties = {property.name: property for property in result.schema_[0].properties}
+    assert properties["created_at"].physicalType == "timestamp(6) without time zone"
+    assert properties["settled_at"].physicalType == "timestamp(3) with time zone"
+    assert properties["booked_at"].physicalType == "timestamp without time zone"
+    tags, amounts = properties["tags"], properties["amounts"]
+    assert (tags.physicalType, tags.logicalType) == ("text[]", "array")
+    assert (tags.items.physicalType, tags.items.logicalType) == ("text", "string")
+    assert (amounts.physicalType, amounts.logicalType) == ("numeric(10,2)[]", "array")
+    assert (amounts.items.physicalType, amounts.items.logicalType) == ("numeric(10,2)", "number")
+    assert properties["checked"].required is True
+    assert properties["unvalidated"].required is None
+    cutoff_at, fees = properties["cutoff_at"], properties["fees"]
+    assert (cutoff_at.physicalType, cutoff_at.logicalType) == ("timestamp(3) without time zone", "timestamp")
+    assert (fees.physicalType, fees.logicalType) == ("numeric(10,2)[]", "array")
+    assert (fees.items.physicalType, fees.items.logicalType) == ("numeric(10,2)", "number")
+
+    run = DataContract(data_contract_str=result.to_yaml()).test()
+
+    assert run.result == ResultEnum.passed, [(c.name, c.reason) for c in run.checks if c.result != "passed"]
+
+
+def test_import_postgres_falls_back_to_plain_timestamps_and_arrays_when_the_type_details_query_fails(monkeypatch):
+    monkeypatch.setattr(postgres_importer, "_COLUMNS_QUERY", "SELECT 1 / 0")
+
+    result = _import(schema="type_details")
+
+    properties = {property.name: property for property in result.schema_[0].properties}
+    assert properties["created_at"].physicalType == "timestamp without time zone"
+    assert properties["tags"].physicalType == "ARRAY"
+    assert properties["checked"].required is True
+
+
+def test_import_postgres_falls_back_to_plain_data_types_when_the_type_details_query_fails(monkeypatch):
+    monkeypatch.setattr(postgres_importer, "_COLUMNS_QUERY", "SELECT 1 / 0")
+
+    result = _import(schema="enum_types")
+
+    properties = {property.name: property for property in result.schema_[0].properties}
+    assert (properties["status"].physicalType, properties["status"].enum) == ("USER-DEFINED", None)
+    assert properties["shipment_id"].physicalType == "integer"
+
+
 def test_import_postgres_imports_all_tables_by_default():
     result = _import()
 

@@ -160,3 +160,43 @@ CREATE ROLE column_reference_key_reader LOGIN PASSWORD 'column-reference-key-rea
 GRANT USAGE ON SCHEMA key_visibility TO column_reference_key_reader;
 GRANT SELECT ON key_visibility.column_reference_primary_key TO column_reference_key_reader;
 GRANT REFERENCES (first_id) ON key_visibility.column_reference_primary_key TO column_reference_key_reader;
+
+CREATE SCHEMA enum_types;
+
+CREATE TYPE public.shipment_priority AS ENUM ('low', 'high');
+CREATE TYPE enum_types.shipment_status AS ENUM ('pending', 'shipped', 'delivered');
+
+CREATE TABLE enum_types.shipments (
+    shipment_id INT PRIMARY KEY,
+    status enum_types.shipment_status NOT NULL,
+    priority public.shipment_priority
+);
+
+INSERT INTO enum_types.shipments (shipment_id, status, priority) VALUES
+    (1, 'shipped', 'high'),
+    (2, 'pending', NULL);
+
+CREATE SCHEMA type_details;
+
+CREATE DOMAIN type_details.cutoff_ts AS TIMESTAMP(3);
+CREATE DOMAIN type_details.fee_amounts AS NUMERIC(10, 2)[];
+
+CREATE TABLE type_details.movements (
+    movement_id INT PRIMARY KEY,
+    created_at TIMESTAMP(6) NOT NULL,
+    settled_at TIMESTAMPTZ(3),
+    booked_at TIMESTAMP,
+    tags TEXT[],
+    amounts NUMERIC(10, 2)[],
+    checked TEXT CONSTRAINT checked_not_null CHECK (checked IS NOT NULL),
+    unvalidated TEXT,
+    cutoff_at type_details.cutoff_ts,
+    fees type_details.fee_amounts
+);
+
+INSERT INTO type_details.movements VALUES
+    (1, '2026-12-24 09:00:00', '2026-12-24 09:00:00+00', NULL, '{fee,card}', '{1.50,2.00}', 'yes', NULL,
+     '2026-12-24 09:00:00', '{0.50}');
+
+ALTER TABLE type_details.movements
+    ADD CONSTRAINT unvalidated_not_null CHECK (unvalidated IS NOT NULL) NOT VALID;
