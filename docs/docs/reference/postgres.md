@@ -36,6 +36,8 @@ servers:
 
 `datacontract import postgres` reads the declared type from `information_schema.columns` and keeps it as `physicalType` exactly as the test path reads it back (`character varying(36)`, `numeric(10,2)`, `timestamp with time zone`), so an imported contract passes `datacontract test` without hand-editing.
 
+An enum column's `physicalType` is the name of its enum type (`order_status`), with `logicalType: string` and the enum's values, in their declared order, as `enum`. An extension type column keeps its modifiers (`vector(3)`, `geometry(Point,4326)`).
+
 `datacontract import sql --dialect postgres` maps DDL types as follows; the normalized SQL type is kept as `physicalType`.
 
 | Postgres type | `logicalType` |
@@ -54,7 +56,7 @@ servers:
 
 ### Testing
 
-Postgres supports **native type introspection**: the declared `physicalType` is checked against `information_schema.columns`. Note that on Postgres `text` and `varchar` are **distinct types** — declare the one the column actually has. `decimal` and `numeric` are interchangeable, as are timezone variants of timestamps; length/precision is only enforced when declared (`varchar` matches `varchar(255)`, `varchar(255)` does not match `varchar(100)`). A `physicalType` that isn't valid Postgres SQL falls back to the logical type category comparison.
+Postgres supports **native type introspection**: the declared `physicalType` is checked against `information_schema.columns`. Note that on Postgres `text` and `varchar` are **distinct types** — declare the one the column actually has. `decimal` and `numeric` are interchangeable, as are timezone variants of timestamps; length/precision is only enforced when declared (`varchar` matches `varchar(255)`, `varchar(255)` does not match `varchar(100)`). A `physicalType` that isn't valid Postgres SQL falls back to the logical type category comparison. An enum or extension type column is checked against the name of its type with its modifiers (`citext`, `vector(3)`); `USER-DEFINED`, which earlier imports wrote for these columns, still matches them.
 
 The same applies to Postgres-compatible databases tested with `type: postgres` (e.g. RisingWave).
 
