@@ -426,6 +426,7 @@ def _to_schema_checks(
                     expected_type_label=label,
                     expected_schema_property=own_type.model_copy(update={"logicalType": label}),
                     implied_type=implied_type is not None,
+                    uses_raw_view=uses_raw_view,
                 )
             )
 
@@ -651,6 +652,9 @@ def _to_schema_checks(
             if check.metric in METADATA_METRICS:
                 if not uses_raw_view or check.metric == MetricType.FIELD_PRESENT:
                     # Presence and types are read from the schema, which every server reports.
+                    continue
+                if check.metric == MetricType.FIELD_TYPE and server.format == "parquet":
+                    # A Parquet file carries its own types, which the raw view keeps.
                     continue
                 # The file is cast into the contract's types, so a type check would compare the contract with itself.
                 reason = f"Checking types in {server.format} files is not supported yet."

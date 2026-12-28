@@ -125,13 +125,12 @@ def test_both_declaration_forms_are_enforced_independently():
     assert _type_check(checks, "primary_sic_code.code").expected_physical_type == "VARCHAR"
 
 
-def test_nested_types_warn_on_parquet():
-    # Parquet/CSV are read through a DuckDB view built from the contract's own
-    # types, so the reported types are the declared ones.
+def test_nested_types_run_on_the_raw_view_of_parquet():
     checks = _checks(_SIC_CODE, "local", fmt="parquet")
     nested = next(c for c in checks if c.field == "primary_sic_code.code" and c.type == "field_type")
 
-    assert nested.preset_result == "warning"
+    assert nested.preset_result is None
+    assert nested.uses_raw_view
 
 
 def test_a_maps_key_and_value_get_their_own_type_lines():

@@ -137,11 +137,11 @@ def test_nested_rules_fail_on_iceberg(tmp_path, monkeypatch):
     assert {(c.field, c.type) for c in run.checks if c.result in (ResultEnum.failed, ResultEnum.error)} == NESTED_RULES
 
 
-def test_types_warn_on_parquet(tmp_path):
+def test_types_are_checked_on_parquet(tmp_path):
     run = DataContract(data_contract_str=CONTRACT.format(server=_write(tmp_path, "parquet"))).test()
 
-    warnings = [c for c in run.checks if c.result == ResultEnum.warning]
-    assert {c.field for c in warnings} == {
+    types = [c for c in run.checks if c.type == "field_type"]
+    assert {c.field for c in types} == {
         "order_id",
         "customer",
         "customer.email",
@@ -151,5 +151,14 @@ def test_types_warn_on_parquet(tmp_path):
         "items[]",
         "items[].sku",
     }
-    assert all(c.type == "field_type" for c in warnings)
-    assert all(c.reason == "Checking types in parquet files is not supported yet." for c in warnings)
+    assert {c.result for c in types} == {ResultEnum.passed}
+
+
+def test_a_parquet_column_of_another_type_fails_its_type_check(tmp_path):
+    contract = CONTRACT.format(server=_write(tmp_path, "parquet")).replace(
+        "      - name: order_id\n        logicalType: string", "      - name: order_id\n        logicalType: integer"
+    )
+    run = DataContract(data_contract_str=contract).test()
+
+    failed = {c.field for c in run.checks if c.type == "field_type" and c.result == ResultEnum.failed}
+    assert failed == {"order_id"}
