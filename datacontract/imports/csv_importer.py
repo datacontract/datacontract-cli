@@ -34,7 +34,7 @@ def import_csv(source: str) -> OpenDataContractStandard:
     # use duckdb to auto detect format, columns, etc.
     con = duckdb.connect(database=":memory:")
     con.sql(
-        f"""CREATE VIEW {table} AS SELECT * FROM read_csv_auto('{location}', hive_partitioning=1, auto_type_candidates = ['BOOLEAN', 'INTEGER', 'BIGINT', 'DOUBLE', 'VARCHAR']);"""
+        f"""CREATE TABLE {table} AS SELECT * FROM read_csv_auto('{location}', hive_partitioning=1, auto_type_candidates = ['BOOLEAN', 'INTEGER', 'BIGINT', 'DOUBLE', 'VARCHAR']);"""
     )
     dialect = con.sql(f"SELECT * FROM sniff_csv('{location}', sample_size = 1000);").fetchnumpy()
     tbl = con.table(table_name)
