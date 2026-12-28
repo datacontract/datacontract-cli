@@ -401,6 +401,12 @@ def test_date_strings_and_distinct_mapping_keys_are_unchanged() -> None:
     assert parsed["first"] == parsed["second"] == {"name": "id"}
 
 
+def test_unquoted_times_stay_strings_and_numbers_stay_numbers() -> None:
+    parsed = _to_yaml("times: [09:00:00, 10:00:00, 10:30:00.5]\nnumbers: [10, -1_000, 0x1F, 1.5, .inf]\n")
+    assert parsed["times"] == ["09:00:00", "10:00:00", "10:30:00.5"]
+    assert parsed["numbers"] == [10, -1000, 31, 1.5, float("inf")]
+
+
 def test_lint_reports_duplicate_keys_as_a_failed_check() -> None:
     run = DataContract(data_contract_str="apiVersion: v3.0.2\napiVersion: v3.2.0\n").lint()
     assert not run.has_passed()
