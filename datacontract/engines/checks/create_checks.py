@@ -701,11 +701,13 @@ def _to_schema_checks(
         )
 
     if schema_object.quality:
-        checks.extend(
-            _quality_checks(
-                model, None, schema_object.quality, server, variables, custom_quality_checks, is_function=is_function
-            )
-        )
+        physical_names = {prop.name: prop.physicalName or prop.name for prop in properties}
+        for check in _quality_checks(
+            model, None, schema_object.quality, server, variables, custom_quality_checks, is_function=is_function
+        ):
+            if check.columns:
+                check.columns = [physical_names.get(column, column) for column in check.columns]
+            checks.append(check)
 
     for check in checks:
         check.scope_tags = [*(schema_object.tags or []), *(check.scope_tags or [])] or None

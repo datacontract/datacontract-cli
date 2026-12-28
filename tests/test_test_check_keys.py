@@ -1,5 +1,7 @@
 """Every check gets its own result, also when several checks are alike (#1876)."""
 
+import pytest
+
 from datacontract.data_contract import DataContract
 from datacontract.engines.checks.create_checks import create_checks
 from datacontract.lint.resolve import resolve_data_contract
@@ -143,3 +145,46 @@ def test_two_freshness_entries_on_one_element_get_their_own_key():
         "orders__id__servicelevel_freshness",
         "orders__id__servicelevel_freshness__2",
     ]
+
+
+@pytest.mark.parametrize(
+    "columns, rows, listed, result",
+    [
+        ("cust_no", "1\n2\n", "customer_id", "passed"),
+        ("cust_no,customer_id", "1,x\n1,y\n", "customer_id", "failed"),
+        ("cust_no", "1\n2\n", "cust_no", "passed"),
+    ],
+)
+def test_model_duplicate_values_reads_the_physical_column_of_a_listed_property(tmp_path, columns, rows, listed, result):
+    path = tmp_path / "customers.csv"
+    path.write_text(f"{columns}\n{rows}")
+    legacy = "      - name: legacy_id\n        physicalName: customer_id\n" if "," in columns else ""
+    contract = f"""apiVersion: v3.1.0
+kind: DataContract
+id: customers
+version: 1.0.0
+status: active
+servers:
+  - server: local
+    type: local
+    format: csv
+    path: {path}
+schema:
+  - name: customers
+    properties:
+      - name: customer_id
+        physicalName: cust_no
+        logicalType: string
+{legacy}    quality:
+      - type: library
+        metric: duplicateValues
+        arguments:
+          properties: [{listed}]
+        mustBe: 0
+"""
+
+    run = DataContract(data_contract_str=contract).test()
+
+    check = next(check for check in run.checks if check.type == "model_duplicate_values")
+    assert check.key == f"customers__{listed}__model_duplicate_values"
+    assert check.result == result, check.reason

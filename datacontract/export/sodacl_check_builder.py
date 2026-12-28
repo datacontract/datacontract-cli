@@ -275,7 +275,10 @@ def to_schema_checks(schema_object: SchemaObject, server: Server) -> List[Check]
                 checks.extend(quality_list)
 
     if schema_object.quality is not None and len(schema_object.quality) > 0:
-        quality_list = check_quality_list(schema_name, None, schema_object.quality, quoting_config, server)
+        physical_names = {prop.name: prop.physicalName or prop.name for prop in properties}
+        quality_list = check_quality_list(
+            schema_name, None, schema_object.quality, quoting_config, server, physical_names
+        )
         if (quality_list is not None) and len(quality_list) > 0:
             checks.extend(quality_list)
 
@@ -889,6 +892,7 @@ def check_quality_list(
     quality_list: List[DataQuality],
     quoting_config: QuotingConfig = QuotingConfig(),
     server: Server = None,
+    physical_names: Optional[dict[str, str]] = None,
 ) -> List[Check]:
     checks: List[Check] = []
 
@@ -969,11 +973,8 @@ def check_quality_list(
                     checks.append(check_row_count(schema_name, threshold, quoting_config))
                 elif quality.metric == "duplicateValues":
                     if property_name is None:
-                        checks.append(
-                            check_model_duplicate_values(
-                                schema_name, quality.arguments.get("properties"), threshold, quoting_config
-                            )
-                        )
+                        columns = [(physical_names or {}).get(c, c) for c in quality.arguments.get("properties")]
+                        checks.append(check_model_duplicate_values(schema_name, columns, threshold, quoting_config))
                     else:
                         checks.append(
                             check_property_duplicate_values(schema_name, property_name, threshold, quoting_config)

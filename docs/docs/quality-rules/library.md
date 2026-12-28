@@ -22,7 +22,7 @@ Each rule combines a **metric**, optional **arguments**, and one or more **compa
 | Metric | Level | Measures | Arguments |
 |---|---|---|---|
 | `rowCount` | schema | Number of rows in the table | — |
-| `duplicateValues` | schema or property | Number of duplicate values | schema-level: `properties` (list of columns to check together) |
+| `duplicateValues` | schema or property | Number of duplicate values | schema-level: `properties` (list of property names to check together) |
 | `nullValues` | property | Number of `NULL` values | — |
 | `missingValues` | property | Number of missing values (`NULL` plus the values you treat as missing) | `missingValues` (list of values counted as missing, e.g. `['', 'N/A']`) |
 | `invalidValues` | property | Number of values **not** in an allow-list | `validValues` (list of permitted values) |
