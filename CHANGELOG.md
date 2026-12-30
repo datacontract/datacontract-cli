@@ -40,6 +40,7 @@ This release includes further security fixes, in particular for `datacontract ap
 - `datacontract breaking` grades changes to a freshness service level on a field inside a struct, such as `orders.audit.updated_at`, like one on a top-level column, instead of reporting them as info (#1923 @davidcelekli)
 - `datacontract import sql` takes the description and tags of each table from its own `CREATE TABLE` statement, instead of giving every table those of the first statement in the file that had them (#1894 @keithSchumacher)
 - `datacontract export dbt-models` and `dbt-sources` no longer emit a broken type test for a property without a type (#1147 @wumphlett)
+- `datacontract export dbt-sources` tests declared primary keys, as `dbt-models` does (@wumphlett)
 
 ## [1.3.0] - 2026-12-18
 

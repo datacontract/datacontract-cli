@@ -44,6 +44,12 @@ sources:
     tables:
       - name: orders
         description: The orders model
+        data_tests:
+          - dbt_utils.unique_combination_of_columns:
+              arguments:
+                combination_of_columns:
+                  - order_id
+                  - order_status
         columns:
           - name: order_id
             data_type: VARCHAR
@@ -182,3 +188,89 @@ def test_names_dbt_writes_into_the_source_call_of_its_tests_are_refused(contract
 
     with pytest.raises(DataContractException, match=refused):
         to_dbt_sources_yaml(odcs)
+
+
+def _contract(*properties: SchemaProperty) -> OpenDataContractStandard:
+    return OpenDataContractStandard(
+        apiVersion="v3.1.0",
+        kind="DataContract",
+        id="example_shop",
+        schema=[SchemaObject(name="order_lines", properties=list(properties))],
+    )
+
+
+def test_to_dbt_sources_single_column_primary_key():
+    odcs = _contract(
+        SchemaProperty(name="order_id", logicalType="string", primaryKey=True),
+        SchemaProperty(name="quantity", logicalType="integer"),
+    )
+
+    expected_dbt_model = """
+version: 2
+sources:
+  - name: example_shop
+    tables:
+      - name: order_lines
+        columns:
+          - name: order_id
+            data_type: STRING
+            data_tests:
+              - not_null
+              - unique
+          - name: quantity
+            data_type: NUMBER
+"""
+
+    assert yaml.safe_load(to_dbt_sources_yaml(odcs)) == yaml.safe_load(expected_dbt_model)
+
+
+def test_to_dbt_sources_composite_primary_key():
+    odcs = _contract(
+        SchemaProperty(name="order_id", logicalType="string", primaryKey=True, primaryKeyPosition=1),
+        SchemaProperty(name="line_no", logicalType="integer", primaryKey=True, primaryKeyPosition=2),
+        SchemaProperty(name="quantity", logicalType="integer"),
+    )
+
+    expected_dbt_model = """
+version: 2
+sources:
+  - name: example_shop
+    tables:
+      - name: order_lines
+        data_tests:
+          - dbt_utils.unique_combination_of_columns:
+              arguments:
+                combination_of_columns:
+                  - order_id
+                  - line_no
+        columns:
+          - name: order_id
+            data_type: STRING
+            data_tests:
+              - not_null
+          - name: line_no
+            data_type: NUMBER
+            data_tests:
+              - not_null
+          - name: quantity
+            data_type: NUMBER
+"""
+
+    assert yaml.safe_load(to_dbt_sources_yaml(odcs)) == yaml.safe_load(expected_dbt_model)
+
+
+def test_to_dbt_sources_composite_primary_key_quotes_names():
+    odcs = _contract(
+        SchemaProperty(name="order id", logicalType="string", primaryKey=True, primaryKeyPosition=1),
+        SchemaProperty(name="line_no", logicalType="integer", primaryKey=True, primaryKeyPosition=2),
+    )
+
+    table = yaml.safe_load(to_dbt_sources_yaml(odcs))["sources"][0]["tables"][0]
+
+    assert table["data_tests"] == [
+        {
+            "dbt_utils.unique_combination_of_columns": {
+                "arguments": {"combination_of_columns": ["{{ adapter.quote('order id') }}", "line_no"]}
+            }
+        }
+    ]
