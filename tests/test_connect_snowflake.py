@@ -13,6 +13,7 @@ from open_data_contract_standard.model import Server
 
 from datacontract import Config
 from datacontract.engines.ibis.connections.connect import connect_ibis
+from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import Run
 
 KEY_FILE = "/keys/rsa_key.p8"
@@ -172,6 +173,92 @@ def test_env_variables_override_the_contract_server_details(env, captured_connec
     assert captured_connect["account"] == "env-account"
     assert captured_connect["database"] == "ENV_DB"
     assert captured_connect["schema"] == "ENV_SCHEMA"
+
+
+def _connect_untrusted(account="abc-xy123", **headers):
+    server = Server(server="snowflake", type="snowflake", account=account, database="ORDER_DB", schema="ORDERS")
+    config = Config.resolve({f"DATACONTRACT_SNOWFLAKE_{name.upper()}": value for name, value in headers.items()})
+    return connect_ibis(Run.create_run(), data_contract=None, server=server, config=config, untrusted_contract=True)
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        {"host": "203.0.113.5"},
+        {"host": "10.0.0.5", "port": "8080"},
+        {"host": "203.0.113.5/.snowflakecomputing.com"},
+        {"host": "203.0.113.5#.snowflakecomputing.com"},
+        {"host": "user@203.0.113.5:443\\.snowflakecomputing.com"},
+        {"host": "abc-xy123.snowflakecomputing.com.attacker.example"},
+        {"host": "attackersnowflakecomputing.com"},
+        {"host": "abc-xy123.snowflakecomputing.com\n"},
+        # the connector makes the host of the account
+        {"account": "203.0.113.5/x"},
+        {"account": "203.0.113.5:8080#"},
+    ],
+)
+def test_an_untrusted_contract_cannot_choose_a_host_outside_of_snowflake(env, captured_connect, request_):
+    """The connector reads and writes the local files that the server it is connected to names."""
+    with pytest.raises(DataContractException, match="snowflakecomputing.com"):
+        _connect_untrusted(**request_)
+
+    assert captured_connect == {}
+
+
+def test_an_empty_host_of_the_operator_does_not_allow_another_one(env, captured_connect):
+    env.setenv("DATACONTRACT_SNOWFLAKE_HOST", "")
+
+    with pytest.raises(DataContractException, match="snowflakecomputing.com"):
+        _connect_untrusted(account="203.0.113.5/x")
+
+    assert captured_connect == {}
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "abc-xy123.snowflakecomputing.com",
+        "ABC-XY123.eu-central-1.privatelink.snowflakecomputing.com",
+        "my_org-xy123.cn-northwest-1.snowflakecomputing.cn",
+    ],
+)
+def test_an_untrusted_contract_may_choose_a_snowflake_host(env, captured_connect, host):
+    _connect_untrusted(host=host, port="443")
+
+    assert (captured_connect["host"], captured_connect["port"]) == (host, 443)
+
+
+@pytest.mark.parametrize("account", ["abc-xy123", "my_org-xy123", "xy12345.eu-central-1.privatelink"])
+def test_an_untrusted_contract_chooses_its_snowflake_account(env, captured_connect, account):
+    _connect_untrusted(account=account)
+
+    assert captured_connect["account"] == account
+    assert "host" not in captured_connect
+
+
+def test_an_untrusted_contract_is_tested_on_the_host_of_the_operator(env, captured_connect):
+    env.setenv("DATACONTRACT_SNOWFLAKE_HOST", "10.0.0.5")
+    env.setenv("DATACONTRACT_SNOWFLAKE_PORT", "8443")
+
+    _connect_untrusted()
+
+    assert (captured_connect["host"], captured_connect["port"]) == ("10.0.0.5", 8443)
+
+
+def test_an_untrusted_contract_cannot_change_the_port_of_the_operators_host(env, captured_connect):
+    env.setenv("DATACONTRACT_SNOWFLAKE_HOST", "10.0.0.5")
+
+    with pytest.raises(DataContractException, match="port") as exc:
+        _connect_untrusted(port="22")
+
+    assert captured_connect == {}
+    assert "10.0.0.5" not in exc.value.reason
+
+
+def test_a_trusted_contract_may_use_any_host(env, captured_connect):
+    _connect(config=Config(snowflake_host="10.0.0.5"))
+
+    assert captured_connect["host"] == "10.0.0.5"
 
 
 def test_token_file_is_sent_without_its_trailing_newline(env, captured_connect, tmp_path):

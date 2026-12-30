@@ -49,7 +49,7 @@ from {{ source("orders-unit-test", "orders") }}
 def test_to_dbt_staging_quotes_hostile_property_names():
     data_contract = DataContract(data_contract_file="fixtures/dbt/export/datacontract.odcs.yaml").get_data_contract()
     orders_schema = next(s for s in data_contract.schema_ if s.name == "orders")
-    hostile_name = 'safe") }} {{ config(pre_hook="drop table sensitive") }}\n{% set injected = true %}; --'
+    hostile_name = "safe') }} {{ config(pre_hook='drop table sensitive') }}\n{% set injected = true %}; --"
     orders_schema.properties = [SchemaProperty(name="order_id"), SchemaProperty(name=hostile_name)]
 
     generated = to_dbt_staging_sql(data_contract, "orders", orders_schema)

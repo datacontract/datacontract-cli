@@ -114,14 +114,33 @@ def _jinja_escaped(text: str) -> str:
     return _plain_text(text).replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "\\r")
 
 
+# The quote characters of `adapter.quote` across dbt adapters, and BigQuery's escape: many adapter versions write
+# them into the quoted name as they are.
+_UNQUOTABLE_CHARACTERS = re.compile(r'["`\]\\]')
+
+
+def _check_quotable(name: str) -> None:
+    """Refuse a name that dbt's quoting may not keep a single identifier."""
+    if _UNQUOTABLE_CHARACTERS.search(name):
+        raise DataContractException(
+            type="dbt",
+            name="quote a column for dbt",
+            reason=f'The column {name!r} has a ", `, ] or \\, which dbt may write into its SQL as it is.',
+            engine="datacontract-cli",
+        )
+
+
 def _is_must_quote_name(name: str) -> bool:
-    """A name no supported platform reads unquoted; reserved words and case are left to the user."""
+    """A name no supported platform reads unquoted; reserved words and case are left to the user. Refuses a name
+    that cannot be quoted."""
+    name = _plain_text(name)
+    _check_quotable(name)
     return not re.fullmatch(r"[^\W\d][\w$#@]*", name)
 
 
 def _column_argument(name: str) -> str:
     """A column as an argument of a dbt test, which writes it into the test SQL as it is."""
-    if _is_must_quote_name(_plain_text(name)):
+    if _is_must_quote_name(name):
         return f"{{{{ adapter.quote('{_jinja_escaped(name)}') }}}}"
     return _template_text(_plain_text(name))
 

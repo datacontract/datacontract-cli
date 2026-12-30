@@ -1,7 +1,9 @@
+import ibis
 import pytest
 from testcontainers.postgres import PostgresContainer
 
 from datacontract.data_contract import DataContract
+from datacontract.engines.ibis.ibis_check_execute import _run_scalar
 from datacontract.model.exceptions import DataContractException
 from datacontract.model.run import ResultEnum
 from tests.dcs_deprecation import assert_dcs_deprecation_is_the_only_warning, without_dcs_deprecation
@@ -84,6 +86,22 @@ def test_test_postgres_odcs_filter(postgres_container, monkeypatch):
     print(run.pretty())
     assert run.result == "passed"
     assert all(check.result == "passed" for check in run.checks)
+
+
+def test_a_quality_rule_runs_as_a_single_statement(postgres_container):
+    con = ibis.postgres.connect(
+        host=postgres.get_container_host_ip(),
+        port=postgres.get_exposed_port(5432),
+        user=postgres.username,
+        password=postgres.password,
+        database=postgres.dbname,
+    )
+
+    # written back by sqlglot, the first string ends only at the start of the second one
+    assert _run_scalar(con, "SELECT E'a\\\\', '; CREATE TABLE pwned AS SELECT 1; --'", None) == "a\\"
+    # ibis cannot run this one, as a view has no two columns of the same name
+    assert _run_scalar(con, "SELECT 1 AS n, 2 AS n;", None) == 1
+    assert con.list_tables() == []
 
 
 def test_test_postgres_case_sensitive_table_name(postgres_container, monkeypatch):
@@ -314,3 +332,169 @@ schema:
     run = DataContract(data_contract_str=contract).test()
 
     assert run.result == "passed", [(c.name, c.reason) for c in run.checks if c.result != "passed"]
+
+
+def _orders_contract(*queries, must_be=1):
+    rules = "".join(
+        f"""      - type: sql
+        query: |
+          {query}
+        mustBe: {must_be}
+"""
+        for query in queries
+    )
+    return f"""apiVersion: v3.1.0
+kind: DataContract
+id: postgres-orders
+name: Postgres orders
+version: 1.0.0
+status: active
+servers:
+  - server: production
+    type: postgres
+    host: 127.0.0.1
+    port: {postgres.get_exposed_port(5432)}
+    database: {postgres.dbname}
+    schema: public
+schema:
+  - name: orders
+    quality:
+      - metric: rowCount
+        mustBe: 1
+{rules}    properties:
+      - name: note
+        logicalType: string
+"""
+
+
+@pytest.fixture
+def orders(postgres_container, monkeypatch):
+    """A table and functions of the database that do more than read, whose names sql_guard cannot know."""
+    monkeypatch.setenv("DATACONTRACT_POSTGRES_USERNAME", postgres.username)
+    monkeypatch.setenv("DATACONTRACT_POSTGRES_PASSWORD", postgres.password)
+    import psycopg2
+
+    connection = psycopg2.connect(
+        database=postgres.dbname,
+        user=postgres.username,
+        password=postgres.password,
+        host="127.0.0.1",
+        port=postgres.get_exposed_port(5432),
+    )
+    connection.autocommit = True
+    cursor = connection.cursor()
+    cursor.execute("""
+        CREATE TABLE orders (note text);
+        INSERT INTO orders VALUES ('a\\b');
+        CREATE FUNCTION drop_orders() RETURNS int LANGUAGE plpgsql AS 'BEGIN DROP TABLE orders; RETURN 1; END';
+    """)
+    yield cursor
+    connection.close()
+
+
+def _quality(run):
+    return [(check.result, check.reason) for check in run.checks if check.type == "model_quality_sql"]
+
+
+def _order_count(cursor):
+    cursor.execute("SELECT count(*) FROM orders")
+    return cursor.fetchone()[0]
+
+
+# Each reads as three columns with standard strings; where the backslash ends a string later or earlier, the DROP runs
+_HIDDEN_DROPS = [
+    r"SELECT 1 AS a, 'x\' AS b, '; DROP TABLE orders; --' AS c",
+    r"SELECT 1 AS a, E'\\' AS b, '; DROP TABLE orders; --' AS c",
+]
+
+
+def test_a_backslash_in_a_quality_rule_does_not_move_the_end_of_a_string(orders):
+    """Whatever the setting of the database, and with a rule before it that tries to change the setting."""
+    orders.execute(f"ALTER DATABASE {postgres.dbname} SET standard_conforming_strings = off")
+    contract = _orders_contract("SELECT set_config('standard_conforming_strings', 'off', false)", *_HIDDEN_DROPS)
+    assert r"'x\' AS b" in contract and r"E'\\' AS b" in contract
+
+    run = DataContract(data_contract_str=contract).test()
+
+    refused, *hidden_drops = _quality(run)
+    assert refused[0] == ResultEnum.failed and "set_config" in refused[1]
+    assert hidden_drops == [(ResultEnum.passed, None)] * 2
+    assert _order_count(orders) == 1
+
+
+def test_a_quality_rule_cannot_write_through_a_function_of_the_database(orders):
+    run = DataContract(data_contract_str=_orders_contract("SELECT drop_orders()", "SELECT count(*) FROM orders")).test()
+
+    refused, after = _quality(run)
+    assert refused[0] == ResultEnum.failed and "read-only transaction" in refused[1]
+    assert after == (ResultEnum.passed, None)
+    assert _order_count(orders) == 1
+
+
+def test_a_second_statement_does_not_run_when_the_guard_misses_it(orders, monkeypatch):
+    monkeypatch.setattr("datacontract.engines.checks.create_checks.refusal_reason", lambda *args: None)
+
+    run = DataContract(data_contract_str=_orders_contract("SELECT 1; COMMIT; DROP TABLE orders")).test()
+
+    [(result, reason)] = _quality(run)
+    assert result == ResultEnum.failed and "multiple commands" in reason
+    assert _order_count(orders) == 1
+
+
+@pytest.mark.parametrize(
+    "row_filter, reason",
+    [
+        ("drop_orders() = 1", "read-only transaction"),
+        (r"note = E'\\' OR note = '; DROP TABLE orders; --'", ""),
+        ("no_such_column = 1", "no_such_column"),
+    ],
+)
+def test_a_row_filter_that_writes_or_cannot_be_applied_fails_the_checks(orders, row_filter, reason):
+    run = DataContract(data_contract_str=_orders_contract("SELECT 1"), filter=row_filter).test()
+
+    [row_count] = [check for check in run.checks if check.type == "row_count"]
+    assert row_count.result != ResultEnum.passed and reason in row_count.reason  # whatever sqlglot makes of E'\\'
+    assert _order_count(orders) == 1
+
+
+def test_a_row_filter_reads_a_backslash_as_a_character(orders):
+    run = DataContract(data_contract_str=_orders_contract("SELECT 1"), filter=r"note = 'a\b'").test()
+
+    assert run.result == "passed", [(c.name, c.reason) for c in run.checks if c.result != "passed"]
+
+
+def test_an_average_is_reported_without_trailing_zeros(orders):
+    contract = _orders_contract("SELECT avg(x) FROM generate_series(1, 4) x", must_be=2)
+
+    [(result, reason)] = _quality(DataContract(data_contract_str=contract).test())
+
+    assert result == ResultEnum.failed and "was 2.5, expected" in reason
+
+
+def test_ibis_still_writes_a_quality_rule_for_postgres(orders):
+    """Postgres has no IFNULL, sqlglot writes it as COALESCE."""
+    contract = _orders_contract("SELECT IFNULL(max(length(note)), 0) - 2 FROM orders", "SELECT NVL(NULL, 1)")
+
+    assert _quality(DataContract(data_contract_str=contract).test()) == [(ResultEnum.passed, None)] * 2
+
+
+def test_a_row_filter_applies_to_a_table_with_columns_of_any_type(orders):
+    orders.execute("""
+        CREATE TYPE mood AS ENUM ('happy', 'sad');
+        ALTER TABLE orders ADD mood mood DEFAULT 'happy', ADD tags text[] DEFAULT '{a}',
+            ADD price numeric(10, 2) DEFAULT 1.5, ADD payload jsonb DEFAULT '{"a": 1}', ADD span int4range;
+    """)
+
+    run = DataContract(data_contract_str=_orders_contract("SELECT 1"), filter="mood = 'happy' AND price > 1").test()
+
+    assert run.result == "passed", [(c.name, c.reason) for c in run.checks if c.result != "passed"]
+
+
+def test_a_quality_rule_that_ibis_would_change_runs_as_it_is(orders):
+    contract = _orders_contract(
+        r"SELECT count(*) FROM orders WHERE replace(note, E'\\', '/') = 'a/b'",
+        r"SELECT count(*) FROM orders WHERE position(E'\\' in note) = 2",
+        """SELECT count(*) FROM orders WHERE '{"it''s": "x"}'::jsonb ->> 'it''s' = 'x'""",
+    )
+
+    assert _quality(DataContract(data_contract_str=contract).test()) == [(ResultEnum.passed, None)] * 3

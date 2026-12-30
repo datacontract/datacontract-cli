@@ -859,6 +859,18 @@ def setup_s3_connection(con, server: Server, config: Config | None = None):
     options = {"ENDPOINT": s3_endpoint, "USE_SSL": use_ssl, "URL_STYLE": url_style}
     credentials = resolve_aws_credentials(config)
     if credentials is not None:
+        # duckdb reads from `s3.<this region>.amazonaws.com` for every endpoint of that form, so any other text would
+        # name another host. No dot either: `x.s3-website-eu-west-1` is a website, which can redirect. For any other
+        # endpoint the region is only part of the signature, and an S3-compatible store may call it anything.
+        host = s3_endpoint.lower().rstrip("/") or "s3.amazonaws.com"
+        region_in_host = host.startswith("s3.") and host.endswith(".amazonaws.com")
+        if region_in_host and credentials.region and not re.fullmatch(r"[A-Za-z0-9-]+", credentials.region):
+            raise DataContractException(
+                type="connection",
+                name="invalid_s3_region",
+                reason=f"DATACONTRACT_S3_REGION is {credentials.region!r}, which is not the name of an AWS region.",
+                engine="datacontract-cli",
+            )
         # No PROVIDER: defaults to `config`, which accepts these explicit keys.
         # (duckdb >=1.5 rejects CREDENTIAL_CHAIN combined with explicit credentials.)
         options |= {

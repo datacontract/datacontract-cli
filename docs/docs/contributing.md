@@ -1,18 +1,24 @@
 ---
 sidebar_position: 27
 title: "Contributing"
-description: "Set up a development environment, run the tests, and open a pull request for the Data Contract CLI."
+description: "Create an issue first, then set up a development environment and run the tests for the Data Contract CLI."
 ---
 
 # Contributing
 
-The Data Contract CLI is open source under the [MIT license](https://github.com/datacontract/datacontract-cli/blob/main/LICENSE) and contributions are welcome — a new importer or exporter, support for another data source, a bug fix, or a documentation improvement.
+The Data Contract CLI is open source under the [MIT license](https://github.com/datacontract/datacontract-cli/blob/main/LICENSE) and contributions are welcome, whether you need a new importer or exporter, support for another data source, a bug fix, or a documentation improvement.
 
 - **Source code**: [github.com/datacontract/datacontract-cli](https://github.com/datacontract/datacontract-cli)
 - **Issues**: [github.com/datacontract/datacontract-cli/issues](https://github.com/datacontract/datacontract-cli/issues)
 - **Questions and discussion**: [Community Slack](https://datacontract.com/slack)
 
-For anything larger than a bug fix, open an issue first so the approach can be discussed before you write the code.
+## Create an issue first
+
+Please [create an issue](https://github.com/datacontract/datacontract-cli/issues/new) instead of a pull request, also for a bug fix. The best help is a well-written issue: examples, ideally with a minimal data contract, and a clear reasoning for the change. Discussing the details in existing issues helps just as much.
+
+It is hard for us to review the amount of code we receive, and to protect the project against supply chain attacks, which have hit many open source projects. We are therefore reluctant to accept code. A well-written issue is faster than a pull request, because we can quickly generate the implementation from it ourselves. Please only open a pull request if we have agreed on it in the issue.
+
+Report security vulnerabilities [privately](https://github.com/datacontract/datacontract-cli/security/advisories/new), not in an issue.
 
 ## Development setup
 
@@ -107,14 +113,15 @@ Every importer and exporter is listed three times — in the sidebar, in the car
 
 ## Opening a pull request
 
-Branch off `main` and make sure the checklist from the pull request template passes:
+Once the change is agreed on in an issue, branch off `main`, reference the issue in the pull request, and make sure the checklist from the pull request template passes:
 
+- [ ] Agreed on in an issue: #
 - [ ] Tests pass (`uv run pytest`)
 - [ ] Code formatted (`uv run ruff check --fix && uv run ruff format`)
 - [ ] Docs updated (if relevant)
 - [ ] `CHANGELOG.md` entry added
 
-`CHANGELOG.md` entries are one line each, stating what changed from a user's point of view — not how or why. Append the issue number if there is one:
+`CHANGELOG.md` entries are one line each, stating what changed from a user's point of view — not how or why. Append the issue number:
 
 ```markdown
 - Support for the `exclusiveMinimum` logical type option (#1234)

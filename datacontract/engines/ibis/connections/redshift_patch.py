@@ -18,9 +18,12 @@ any model fails with:
 Redshift has no enum types, so the ``CASE`` is pointless there. This module
 re-binds ``get_schema`` on a connected backend with the same query minus the
 enum join, reading the column type straight from ``pg_catalog.format_type``.
-``_get_schema_using_query`` (custom-SQL introspection) calls ``self.get_schema``
-internally, so it inherits the fix without a separate override. The patch can be
-removed once a fixed ibis release is available.
+Custom-SQL introspection (``_get_schema_using_query``) is replaced for Postgres
+and Redshift alike in ``postgres_read_only``. The patch can be removed once a
+fixed ibis release is available.
+
+It also installs ``RedshiftCompiler``, which writes string literals the way
+Redshift reads them (see ``redshift_compiler``).
 """
 
 from __future__ import annotations
@@ -58,12 +61,16 @@ ORDER BY a.attnum ASC"""
 
 
 def apply_redshift_compatibility_patch(con) -> None:
-    """Re-bind Postgres schema introspection to emit Redshift-compatible SQL.
+    """Compile string literals and re-bind Postgres schema introspection for Redshift.
 
-    Best-effort: if the backend internals differ from what we expect (e.g. a
-    future ibis refactor), the patch is skipped and the original method stays in
-    place rather than breaking the connection.
+    The introspection is best-effort: if the backend internals differ from what we
+    expect (e.g. a future ibis refactor), it is skipped and the original method
+    stays in place rather than breaking the connection. The compiler is not: without
+    it, a value of the contract could run as SQL.
     """
+    from datacontract.engines.ibis.connections.redshift_compiler import RedshiftCompiler
+
+    con.compiler = RedshiftCompiler()
     try:
         con.get_schema = types.MethodType(_get_schema, con)
     except Exception:  # pragma: no cover - defensive, never block a connection

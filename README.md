@@ -341,12 +341,18 @@ uv run pytest
 
 ## Contribution
 
-We are happy to receive your contributions. Propose your change in an issue or directly create a
-pull request with your improvements.
+We are happy to receive your contributions. Please [create an issue](https://github.com/datacontract/datacontract-cli/issues/new)
+instead of a pull request, with examples and a clear reasoning for the change.
 
-Before creating a pull request, please make sure that all tests are passing (`uv run pytest`) and
-your code is properly formatted (`ruff format`). Create a changelog entry and reference fixed
-issues (if any).
+It is hard for us to review the amount of code we receive, and to protect the project against supply
+chain attacks, which have hit many open source projects. We are therefore reluctant to accept code. A
+well-written issue is faster than a pull request, because we can quickly generate the implementation
+from it ourselves. Please only create a pull request if we have agreed on it in the issue.
+
+Please report security vulnerabilities [privately](SECURITY.md), not in an issue.
+
+For an agreed pull request, make sure that all tests are passing (`uv run pytest`) and your code is
+properly formatted (`ruff format`). Create a changelog entry and reference the issue.
 
 ### Troubleshooting
 

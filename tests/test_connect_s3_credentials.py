@@ -11,6 +11,7 @@ import pytest
 from open_data_contract_standard.model import Server
 
 from datacontract.engines.ibis.connections.duckdb_connection import setup_s3_connection
+from datacontract.model.exceptions import DataContractException
 
 S3_ENV = [
     "DATACONTRACT_S3_REGION",
@@ -219,3 +220,51 @@ def test_a_quote_in_a_credential_is_escaped(env):
 
     assert "AKIA''X" in sql
     assert "se''cret" in sql
+
+
+def _setup_with_region(env, endpoint, region):
+    env.setenv("DATACONTRACT_S3_ACCESS_KEY_ID", "AKIA_TEST")
+    env.setenv("DATACONTRACT_S3_SECRET_ACCESS_KEY", "secret")
+    env.setenv("DATACONTRACT_S3_REGION", region)
+    server = Server(server="production", type="s3", location="s3://bucket/x.csv", format="csv", endpointUrl=endpoint)
+    return _setup(server=server)
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        None,
+        "",
+        "http://s3.amazonaws.com",
+        "https://s3.eu-central-1.amazonaws.com",
+        "https://s3.dualstack.eu-central-1.amazonaws.com",
+    ],
+)
+@pytest.mark.parametrize(
+    "region",
+    [
+        "192.0.2.1/latest/meta-data/role?x=",
+        "192.0.2.1:80#",
+        "x@192.0.2.1",
+        "bucket.s3-website-eu-west-1",  # a website endpoint can redirect to any host
+    ],
+)
+def test_a_region_cannot_lead_amazon_s3_requests_to_another_host(env, endpoint, region):
+    """duckdb writes the region into the host name of Amazon S3, and an API caller can set it with a header."""
+    with pytest.raises(DataContractException, match="DATACONTRACT_S3_REGION"):
+        _setup_with_region(env, endpoint, region)
+
+
+@pytest.mark.parametrize(
+    "endpoint, region",
+    [
+        (None, "us-gov-west-1"),
+        ("https://s3.eu-central-1.amazonaws.com", "eu-central-1"),
+        # an S3-compatible store has region names of its own, which duckdb only signs
+        ("http://localhost:9000", "my_region.dc1"),
+        ("https://minio.eu-west-1.elb.amazonaws.com", "my_region.dc1"),
+        ("https://storage.googleapis.com", "auto"),
+    ],
+)
+def test_the_region_of_the_store_is_used(env, endpoint, region):
+    assert f"REGION '{region}'" in _setup_with_region(env, endpoint, region)
