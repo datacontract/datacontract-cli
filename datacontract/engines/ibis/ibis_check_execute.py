@@ -639,12 +639,32 @@ def _count_true(bool_expr):
     return bool_expr.ifelse(1, 0).sum()
 
 
+def _listed_values(col, values: list) -> list:
+    """The values a contract lists, as strings when the column is a string.
+
+    YAML reads an unquoted ``0`` as a number. Compared with a string column, it
+    makes engines cast the column, which fails on the first value that is not a
+    number and matches values such as ``00``.
+    """
+    if not col.type().is_string():
+        return values
+    return [_yaml_text(value) for value in values]
+
+
+def _yaml_text(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return value
+
+
 def _missing_expr(col, missing_values):
     cond = col.isnull()
     if missing_values:
         non_null = [v for v in missing_values if v is not None]
         if non_null:
-            cond = cond | col.isin(non_null)
+            cond = cond | col.isin(_listed_values(col, non_null))
     return cond
 
 
@@ -759,7 +779,7 @@ def _valid_expr(t, col, dtype, spec: CheckSpec):
     """Boolean: a non-missing value satisfies all configured validity constraints."""
     conds = []
     if spec.valid_values is not None:
-        conds.append(col.isin(spec.valid_values))
+        conds.append(col.isin(_listed_values(col, spec.valid_values)))
     if spec.valid_regex is not None:
         conds.append(_regex_search_expr(t, _as_string(col, dtype), spec.valid_regex))
     if spec.valid_min is not None:
@@ -796,7 +816,7 @@ def _invalid_expr(t, col, dtype, spec: CheckSpec):
     if valid is not None:
         invalid_terms.append(~valid)
     if spec.invalid_values:
-        invalid_terms.append(col.isin(spec.invalid_values))
+        invalid_terms.append(col.isin(_listed_values(col, spec.invalid_values)))
     if not invalid_terms:
         return None
     invalid_any = invalid_terms[0]
