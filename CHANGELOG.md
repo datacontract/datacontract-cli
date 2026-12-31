@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `datacontract test` honors `logicalTypeOptions.format` for integer columns in DuckDB and Parquet so values above 2^31-1 no longer stop the other checks (#1985)
+
 ### Security
 - Support `snowflake-connector-python` up to 5.4, which includes the fix for CVE-2026-123859
 
