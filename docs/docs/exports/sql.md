@@ -52,6 +52,10 @@ spark.conf.set("spark.databricks.delta.schema.typeCheck.enabled", "false")
 ```
 :::
 
+## Foreign keys
+
+With the `mysql` and `postgres` dialects, each foreign key in `relationships`, on a property or on the schema, becomes an `ALTER TABLE ... ADD FOREIGN KEY` statement after all `CREATE TABLE` statements, so a table can reference one that is created later. A foreign key to a schema of the contract must reference its primary key or a `unique` property, as the database requires; one that does not, or that references a view, is left out with a warning.
+
 ## Views
 
 A schema with `physicalType: view` is exported as a `CREATE OR REPLACE VIEW` (`CREATE OR ALTER VIEW` on SQL Server) that selects each property from the object in its `transformSourceObjects`. An entry whose last part is the property's name, such as `bronze.orders.order_id`, is read as that column of the object. Snowflake and Databricks views keep the column and view descriptions as comments.
