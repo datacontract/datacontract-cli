@@ -302,17 +302,20 @@ class FreshnessChangedRule(BreakingChangeRule):
     rule_id = "freshness-changed"
 
     def evaluate(self, entry: ChangelogEntry, before: dict, after: dict) -> RuleEvaluation | None:
-        segments = entry.path.split(".")
-        if len(segments) < 2 or segments[0] != "slaProperties" or segments[1] != "freshness":
+        if not entry.path.startswith("slaProperties.freshness"):
             return None
-        sla_path = ".".join(segments[:2])
+        # A freshness listed more than once is keyed by its element or id too, like freshness.orders.updated_at.
+        key = _name_at([tree.get("slaProperties") for tree in (before, after)], entry.path.split(".", 1)[1])
+        if key != "freshness" and not key.startswith("freshness."):
+            return None
+        sla_path = f"slaProperties.{key}"
         old_sla, new_sla = _lookup(before, sla_path) or {}, _lookup(after, sla_path) or {}
         # datacontract test checks freshness only with a value and an element naming one field, nested or not.
         was_checked, is_checked = (
             sla.get("value") is not None and _names_one_field(str(sla.get("element") or ""), tree)
             for sla, tree in ((old_sla, before), (new_sla, after))
         )
-        field = segments[2] if len(segments) > 2 else None
+        field = entry.path.removeprefix(sla_path).removeprefix(".").split(".")[0] or None
         if not was_checked and not is_checked:
             direction = Direction.UNTESTED
         elif was_checked != is_checked:
