@@ -1,0 +1,76 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: urn:datacontract:finance:invoice-to-cash
+name: Invoice to cash
+version: 1.0.0
+status: active
+description:
+  purpose: Validate a receivables export before it feeds a cash forecast.
+  limitations: Each payment row allocates money to one invoice in the same currency. Credits, refunds, and foreign exchange conversions are outside this feed.
+servers:
+  - server: local
+    type: local
+    format: csv
+    path: ./data/{model}.csv
+schema:
+  - name: invoices
+    properties:
+      - name: invoice_id
+        logicalType: string
+        required: true
+        primaryKey: true
+        unique: true
+      - name: currency
+        logicalType: string
+        required: true
+      - name: gross_minor_units
+        logicalType: integer
+        required: true
+        logicalTypeOptions:
+          minimum: 1
+      - name: source_extract_on
+        logicalType: date
+        required: true
+        description: Date of the source extraction, which is independent of when the invoice was last edited.
+      - name: snapshot_on
+        logicalType: date
+        required: true
+    quality:
+      - id: invoice-extract-lag
+        type: sql
+        description: Each row's source extract date is its snapshot date or the day before. This compares two columns of the same row; it does not check how old the export is.
+        query: |
+          SELECT COUNT(*)
+          FROM invoices
+          WHERE source_extract_on < snapshot_on - INTERVAL '1 day'
+             OR source_extract_on > snapshot_on
+        mustBe: 0
+  - name: payments
+    properties:
+      - name: payment_id
+        logicalType: string
+        required: true
+        primaryKey: true
+        unique: true
+      - name: invoice_id
+        logicalType: string
+        required: true
+      - name: currency
+        logicalType: string
+        required: true
+      - name: paid_minor_units
+        logicalType: integer
+        required: true
+        logicalTypeOptions:
+          minimum: 1
+    quality:
+      - id: payment-invoice-link
+        type: sql
+        description: Every payment links to an invoice in the same currency.
+        query: |
+          SELECT COUNT(*)
+          FROM payments AS payment
+          LEFT JOIN invoices AS invoice
+            ON payment.invoice_id = invoice.invoice_id
+          WHERE invoice.invoice_id IS NULL OR payment.currency <> invoice.currency
+        mustBe: 0

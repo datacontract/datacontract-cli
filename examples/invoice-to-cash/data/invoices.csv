@@ -1,0 +1,3 @@
+invoice_id,currency,gross_minor_units,source_extract_on,snapshot_on
+INV-1001,USD,12500,2026-01-02,2026-01-02
+INV-1002,EUR,9900,2026-01-01,2026-01-02
