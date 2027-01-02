@@ -39,8 +39,7 @@ def test_metadata_only_run_reports_one_engine_throughout():
 def test_the_server_format_is_matched_regardless_of_case():
     run = DataContract(data_contract_str=CONTRACT.replace("format: parquet", "format: PARQUET")).test()
 
-    # parquet is read as the contract's types, so its type checks warn
-    assert all(check.result == ("warning" if check.type == "field_type" else "passed") for check in run.checks)
+    assert all(check.result == "passed" for check in run.checks)
 
 
 def test_checks_after_an_unsupported_format_are_skipped_behind_its_error():

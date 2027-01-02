@@ -383,7 +383,10 @@ def _run_model(
             elif spec.metric == MetricType.FIELD_NAMES:
                 _run_field_names(run, con, model, t, spec)
             elif spec.metric == MetricType.FIELD_TYPE:
-                _run_type(run, schema, columns, spec, structured_types, native_types)
+                if spec.uses_raw_view:
+                    _run_type(run, _resolve_table(con, f"{model}__raw__").schema(), columns, spec)
+                else:
+                    _run_type(run, schema, columns, spec, structured_types, native_types)
             elif spec.metric == MetricType.FIELD_PHYSICAL_TYPE:
                 _run_physical_type(run, con, server, schema, native_types, spec, native_trees)
             elif spec.metric in (MetricType.FRESHNESS, MetricType.RETENTION):
