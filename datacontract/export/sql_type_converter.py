@@ -565,6 +565,20 @@ def convert_to_databricks(field: Union[SchemaProperty, FieldLike]) -> None | str
     return _warn_cannot_map_type(field, "databricks")
 
 
+_DUCKDB_INTEGER_TYPE_BY_FORMAT = {
+    "i8": "TINYINT",
+    "i16": "SMALLINT",
+    "i32": "INTEGER",
+    "i64": "BIGINT",
+    "i128": "HUGEINT",
+    "u8": "UTINYINT",
+    "u16": "USMALLINT",
+    "u32": "UINTEGER",
+    "u64": "UBIGINT",
+    "u128": "UHUGEINT",
+}
+
+
 def convert_to_duckdb(field: Union[SchemaProperty, FieldLike]) -> None | str:
     """Convert a data contract field to the corresponding DuckDB SQL type."""
     base_type = _get_base_type(field)
@@ -582,7 +596,8 @@ def convert_to_duckdb(field: Union[SchemaProperty, FieldLike]) -> None | str:
     if base_type in ["double"]:
         return "DOUBLE"
     if base_type in ["int", "int32", "integer"]:
-        return "INTEGER"
+        integer_format = (_get_format(field) or "").lower()
+        return _DUCKDB_INTEGER_TYPE_BY_FORMAT.get(integer_format, "INTEGER")
     if base_type in ["int64", "long", "bigint"]:
         return "BIGINT"
     if base_type in ["tinyint"]:
