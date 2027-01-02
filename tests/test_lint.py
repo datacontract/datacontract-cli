@@ -1,6 +1,7 @@
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
 from open_data_contract_standard.model import OpenDataContractStandard
 from typer.testing import CliRunner
 
@@ -206,6 +207,60 @@ schema:
         mustBeLessThan: 100
 """
     assert DataContract(data_contract_str=contract).lint().result == "passed"
+
+
+@pytest.mark.parametrize(
+    "comparison, reason",
+    [
+        ("mustBeBetween: [1000]", ".mustBeBetween: [1000] is too short"),
+        ("mustBeBetween: 5", ".mustBeBetween: 5 is not of type 'array'"),
+        ('mustBeGreaterThan: "10"', ".mustBeGreaterThan: '10' is not of type 'number'"),
+        (
+            "mustBeBetwen: [1, 5]",
+            ": one of 'mustBe', 'mustNotBe', 'mustBeGreaterThan', 'mustBeGreaterOrEqualTo', 'mustBeLessThan', "
+            "'mustBeLessOrEqualTo', 'mustBeBetween', 'mustNotBeBetween' is required",
+        ),
+    ],
+)
+def test_lint_points_at_the_wrong_comparison_of_a_rule(comparison, reason):
+    contract = f"""
+apiVersion: v3.2.0
+kind: DataContract
+id: wrong-comparison
+version: "1"
+status: active
+schema:
+  - name: orders
+    quality:
+      - metric: rowCount
+        {comparison}
+"""
+    run = DataContract(data_contract_str=contract).lint()
+
+    assert run.checks[0].reason == f"data.schema.orders.quality[0]{reason}"
+
+
+def test_lint_names_a_nested_property_at_its_own_level():
+    contract = """
+apiVersion: v3.2.0
+kind: DataContract
+id: nested-columns
+version: "1"
+status: active
+schema:
+  - name: orders
+    properties:
+      - name: customer
+        logicalType: object
+        properties:
+          - name: email
+            logicalType: text
+"""
+    run = DataContract(data_contract_str=contract).lint()
+
+    assert run.checks[0].reason.startswith(
+        "data.schema.orders.properties.customer.properties.email.logicalType: 'text'"
+    )
 
 
 def test_lint_says_when_several_one_of_branches_match(tmp_path):

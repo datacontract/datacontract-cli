@@ -81,41 +81,37 @@ class _SafeLoaderNoTimestamp(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
-# Remove the timestamp implicit resolver so dates like 2022-01-15 stay as strings
+# Remove the timestamp implicit resolver so dates like 2022-01-15 stay as strings, and keep times like
+# 10:00:00 as strings too: YAML 1.1 reads them as base-60 numbers.
 _SafeLoaderNoTimestamp.yaml_implicit_resolvers = {
-    k: [(tag, regexp) for tag, regexp in v if tag != "tag:yaml.org,2002:timestamp"]
+    k: [
+        (tag, re.compile(r"(?!.*:)" + regexp.pattern, regexp.flags))
+        if tag in ("tag:yaml.org,2002:int", "tag:yaml.org,2002:float")
+        else (tag, regexp)
+        for tag, regexp in v
+        if tag != "tag:yaml.org,2002:timestamp"
+    ]
     for k, v in _SafeLoaderNoTimestamp.yaml_implicit_resolvers.copy().items()
 }
 
 
 def _resolve_jsonschema_compliance_error_message_path(yaml_str, message):
-    except_message = message
+    """Replace the indexes of schemas and properties in the path at the start of the message with their names."""
+    path = re.match(r"data(?:\.\w+|\[\d+\])*", message)
+    if path is None:
+        return message
 
-    try:
-        matches = re.findall(r"\[(\d+)\]", message)
-        schema_index = matches[0] if len(matches) > 0 else None
-        property_index = matches[1] if len(matches) > 1 else None
-        if schema_index is not None and "schema" in yaml_str and int(schema_index) < len(yaml_str["schema"]):
-            except_message = except_message.replace(
-                f"schema[{schema_index}]", f"schema.{yaml_str['schema'][int(schema_index)]['name']}"
-            )
-
-        if (
-            property_index is not None
-            and "schema" in yaml_str
-            and int(schema_index) < len(yaml_str["schema"])
-            and "properties" in yaml_str["schema"][int(schema_index)]
-            and int(property_index) < len(yaml_str["schema"][int(schema_index)]["properties"])
-        ):
-            except_message = except_message.replace(
-                f"properties[{property_index}]",
-                f"properties.{yaml_str['schema'][int(schema_index)]['properties'][int(property_index)]['name']}",
-            )
-    except Exception:
-        logger.warning("YAML doesn't conform to JSON schema. Could not resolve indexed schema or property names.")
-        except_message = message
-
-    return except_message
+    resolved = "data"
+    node, parent_key = yaml_str, None
+    for key, index in re.findall(r"\.(\w+)|\[(\d+)\]", path.group()):
+        try:
+            node = node[key or int(index)]
+        except (KeyError, IndexError, TypeError):
+            node = None
+        name = node.get("name") if index and parent_key in ("schema", "properties") and isinstance(node, dict) else None
+        resolved += f".{key or name}" if key or name else f"[{index}]"
+        parent_key = key
+    return resolved + message[path.end() :]
 
 
 def resolve_data_contract_dict(
@@ -1090,7 +1086,17 @@ def _validate_json_schema(
             if error.validator in ("oneOf", "anyOf"):
                 # A branch whose type the value lacks explains nothing.
                 same_type = [c for c in error.context if not (c.validator == "type" and not c.relative_path)]
-                if same_type:
+                # Alternatives that each require one key, such as the comparisons of a quality rule.
+                missing = [c for c in same_type if c.validator == "required" and not c.relative_path]
+                if error.validator == "anyOf" and 0 < len(missing) < len(same_type):
+                    same_type = [c for c in same_type if c not in missing]
+                if (
+                    len(missing) > 1
+                    and len(missing) == len(same_type)
+                    and all(len(c.validator_value) == 1 for c in missing)
+                ):
+                    message = "one of " + ", ".join(repr(c.validator_value[0]) for c in missing) + " is required"
+                elif same_type:
                     error = best_match(same_type)
                     message = error.message
                 elif error.context:
