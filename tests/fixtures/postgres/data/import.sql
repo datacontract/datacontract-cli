@@ -160,3 +160,18 @@ CREATE ROLE column_reference_key_reader LOGIN PASSWORD 'column-reference-key-rea
 GRANT USAGE ON SCHEMA key_visibility TO column_reference_key_reader;
 GRANT SELECT ON key_visibility.column_reference_primary_key TO column_reference_key_reader;
 GRANT REFERENCES (first_id) ON key_visibility.column_reference_primary_key TO column_reference_key_reader;
+
+CREATE SCHEMA enum_types;
+
+CREATE TYPE public.shipment_priority AS ENUM ('low', 'high');
+CREATE TYPE enum_types.shipment_status AS ENUM ('pending', 'shipped', 'delivered');
+
+CREATE TABLE enum_types.shipments (
+    shipment_id INT PRIMARY KEY,
+    status enum_types.shipment_status NOT NULL,
+    priority public.shipment_priority
+);
+
+INSERT INTO enum_types.shipments (shipment_id, status, priority) VALUES
+    (1, 'shipped', 'high'),
+    (2, 'pending', NULL);
