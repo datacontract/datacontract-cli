@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `datacontract import postgres` and `datacontract test` read an enum or extension type column's type as the type's name with its modifiers (`order_status`, `vector(3)`) instead of `USER-DEFINED`, and the import writes an enum's values as `enum`. A `physicalType: USER-DEFINED` from an earlier import still matches these columns, and an engine without `udt_name` (RisingWave) falls back to the plain `data_type`
+- `datacontract import postgres` keeps a timestamp's or time's declared precision (`timestamp(6) without time zone`), writes an array column as `text[]` with `logicalType: array` and its element type as `items`, and reads a validated `CHECK (column IS NOT NULL)` as `required`. A domain column gets its domain's base type, and an engine without `pg_attribute` falls back to the plain `data_type` too
+- `datacontract test` checks an array column's element type (`text[]`) instead of reading every array as `ARRAY`. A `physicalType: ARRAY` from an earlier import still matches these columns
+
 ### Security
 - Support `snowflake-connector-python` up to 5.4, which includes the fix for CVE-2026-123859
 

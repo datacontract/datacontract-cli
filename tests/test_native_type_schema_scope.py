@@ -150,3 +150,11 @@ def test_a_snowflake_structured_type_lookup_keeps_a_name_as_a_string():
 
     tokens = Dialect.get_or_raise("snowflake").tokenize(con.queries[0])
     assert not [token for token in tokens if token.text.upper() == "DROP"]
+
+
+def test_postgres_compatible_catalog_without_udt_name_falls_back_to_data_type():
+    con = _RecordingBackend([("field_one", "varchar", 10, None, None, None)], unknown_columns=("udt_name",))
+    server = Server(type="postgres", schema="myschema")
+
+    assert fetch_native_types(con, server, "my_table") == {"field_one": "varchar(10)"}
+    assert "udt_name" in con.queries[0] and "udt_name" not in con.queries[1]
