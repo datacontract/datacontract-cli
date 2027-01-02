@@ -183,6 +183,46 @@ schema:
     )
 
 
+def test_a_timestamp_without_time_zone_is_exported_as_timestamp():
+    datacontract = resolve_data_contract(
+        data_contract_str="""
+kind: DataContract
+apiVersion: v3.2.0
+id: my-id
+name: My Title
+version: 1.0.0
+status: active
+schema:
+  - name: events
+    properties:
+      - name: logical
+        logicalType: timestamp
+        logicalTypeOptions:
+          timezone: false
+      - name: physical
+        physicalType: timestamp
+        logicalType: timestamp
+        logicalTypeOptions:
+          timezone: false
+      - name: postgres
+        physicalType: timestamp(6) without time zone
+        logicalType: timestamp
+        logicalTypeOptions:
+          timezone: false
+      - name: with_time_zone
+        logicalType: timestamp
+        logicalTypeOptions:
+          timezone: true
+"""
+    )
+    schema = Schema.model_validate_json(_export(datacontract))
+
+    _assert_field(schema, "logical", types.TimestampType(), False)
+    _assert_field(schema, "physical", types.TimestampType(), False)
+    _assert_field(schema, "postgres", types.TimestampType(), False)
+    _assert_field(schema, "with_time_zone", types.TimestamptzType(), False)
+
+
 def test_round_trip():
     with open("fixtures/iceberg/nested_schema.json", "r") as f:
         starting_schema = Schema.model_validate_json(f.read())
